@@ -1,0 +1,101 @@
+# output dir
+/output/
+instant_test_output
+inference_test_output
+
+
+*.png
+*.diff
+*.jpg
+!/projects/DensePose/doc/images/*.jpg
+!docs/images/*.png
+!docs/images/*.jpg
+!demo/*.png
+!demo/*.jpg
+
+# compilation and distribution
+__pycache__
+_ext
+*.pyc
+*.pyd
+*.so
+*.dll
+*.egg-info/
+build/
+dist/
+wheels/
+
+# pytorch/python/numpy formats
+*.pth
+*.pkl
+*.npy
+*.ts
+model_ts*.txt
+
+# ipython/jupyter notebooks
+*.ipynb
+**/.ipynb_checkpoints/
+
+# Editor temporaries
+*.swn
+*.swo
+*.swp
+*~
+
+# logs and runtime artifacts
+*.log
+*.out
+*.err
+nohup.out
+
+# local env files
+.env
+.env.*
+
+# pytest / coverage
+.pytest_cache/
+.coverage
+coverage.xml
+htmlcov/
+
+# mypy / type check caches
+.mypy_cache/
+.ruff_cache/
+
+# macOS and linux desktop artifacts
+.DS_Store
+Thumbs.db
+
+# editor / agent settings
+.idea
+.vscode
+.gemini/
+.agent/
+_darcs
+
+# experiment artifacts (optional large files)
+results/**/*.pth
+results/**/*.pt
+results/**/*.pkl
+results/**/*.npy
+
+# evaluation result files (keep CSV and xlsx only)
+results/evaluation_results/**/*.json
+results/evaluation_results/**/*.txt
+
+# local data and output directories
+/data/*
+!/data/README.md
+/output/
+mydata/
+!mydata/README.md
+
+# project dirs
+/detectron2/model_zoo/configs
+/datasets/*
+!/datasets/*.*
+/projects/*/datasets
+/models
+/snippet
+*:Zone.Identifier
+*Zone.Identifier

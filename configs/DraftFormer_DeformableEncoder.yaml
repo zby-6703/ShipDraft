@@ -1,0 +1,18 @@
+# 继承自基础的COCO实例分割配置
+_BASE_: DraftFormer_HybridBackbone_HybridEncoderPixelDecoder_Dual-QuerySharedDecoder.yaml
+
+MODEL:
+  META_ARCHITECTURE: "DraftFormer"
+  SEM_SEG_HEAD:
+    PIXEL_DECODER_NAME: "DraftFormerEncoder"
+    DIM_FEEDFORWARD: 1024
+    NUM_FEATURE_LEVELS: 3
+    TOTAL_NUM_FEATURE_LEVELS: 3
+    IN_FEATURES: ["res2", "res3", "res4", "res5"]
+    DEFORMABLE_TRANSFORMER_ENCODER_IN_FEATURES: ["res3", "res4", "res5"]
+    COMMON_STRIDE: 4
+    FEATURE_ORDER: "high2low"
+    TRANSFORMER_ENC_LAYERS: 6
+
+OUTPUT_DIR: "./output/DraftFormer_DeformableEncoder"
+
