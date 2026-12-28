@@ -1,0 +1,8 @@
+{
+  "key": "C01",
+  "code": "Comparison_Experiment_01",
+  "mode": "qu",
+  "title": "MTL-VDR",
+  "goal": "比较多任务感知后几何换算的效果",
+  "method": "训练字符和水域多任务网络，按空间分布修正刻度后换算，保留单档回退和缺测。"
+}

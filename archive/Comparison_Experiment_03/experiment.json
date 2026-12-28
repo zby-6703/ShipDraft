@@ -1,0 +1,8 @@
+{
+  "key": "C03",
+  "code": "Comparison_Experiment_03",
+  "mode": "sdr",
+  "title": "SDRNet",
+  "goal": "与整数识别、小数学习的混合方法比较",
+  "method": "分阶段训练关键点、局部分割与 OCR、小数回归，分开统计整数和几何失败。"
+}

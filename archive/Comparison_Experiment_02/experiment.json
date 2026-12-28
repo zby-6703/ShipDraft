@@ -1,0 +1,8 @@
+{
+  "key": "C02",
+  "code": "Comparison_Experiment_02",
+  "mode": "wang",
+  "title": "VDDNet",
+  "goal": "检验图结构标尺重建的精度和稳定性",
+  "method": "用加权有向图选刻度序列，再结合预测水线换算，分别报告覆盖与误差。"
+}
