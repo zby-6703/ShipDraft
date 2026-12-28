@@ -17,6 +17,7 @@ from archive.shipdraft.runtime import configure, read_json, save_checkpoint, sha
 from .data import CHAR_CLASSES, INPUT_HW, Crops, collate, order_for, scan
 from .models import CONFIG, LITERATURE, MODELS, ROOT, build, class_weights, predict, reference_modules
 from .models import structure_reader, train_loss
+from .pretrained import fingerprints, initialized_model
 
 
 def loader(dataset, args, sampler=None):
@@ -99,9 +100,16 @@ def fit(args, manifest, name, plan):
     val = loader(Crops(args.data, manifest, "val", name), args)
     weights = class_weights(name, train, "cuda")
     phases = schedule(name, args.epochs)
-    net = build(name).cuda()
     best, history, previous = None, [], None
     last = path / "last.pt"
+    if not last.exists() and plan["initialization"] == "pretrained":
+        net, report = initialized_model(name, args.pretrained_dir, plan["pretrained_sha256"])
+        write_json(path / "initialization.json", report)
+        print(f"{name} pretrained={report['transferred_params']}/{report['total_params']} "
+              f"files={list(report['files'])}", flush=True)
+    else:
+        net = build(name)
+    net = net.cuda()
     if last.exists():
         if not args.resume:
             raise FileExistsError(last)
@@ -189,12 +197,18 @@ def main():
     p.add_argument("--output", required=True, type=Path)
     p.add_argument("--models", nargs="+", default=list(MODELS), choices=MODELS)
     p.add_argument("--seed", type=int, default=3408)
-    p.add_argument("--epochs", type=int, default=40)
+    p.add_argument("--epochs", type=int, default=120)
+    init = p.add_mutually_exclusive_group()
+    init.add_argument("--pretrained-dir", type=Path, default=ROOT / "checkpoints/pretrained",
+                      help="Directory of generic COCO and ImageNet weights")
+    init.add_argument("--from-scratch", action="store_true", help="Explicitly disable pretrained initialization")
     p.add_argument("--batch", type=int, default=16)
     p.add_argument("--workers", type=int, default=3)
     p.add_argument("--lr", type=float, default=.0003)
     p.add_argument("--resume", action="store_true")
     args = p.parse_args()
+    if "sdrnet" in args.models and args.epochs < 3:
+        p.error("SDRNet requires at least three epochs")
     if min(args.epochs, args.batch, args.lr) <= 0 or len(set(args.models)) != len(args.models):
         p.error("Positive budget and unique model names required")
     if args.output.exists() and any(args.output.iterdir()) and not args.resume:
@@ -205,6 +219,7 @@ def main():
         if not args.reference_root:
             p.error("--reference-root is required for the three literature models")
         reference_modules(args.reference_root)
+    pretrained = {} if args.from_scratch else fingerprints(args.pretrained_dir, args.models)
     manifest = scan(args.data)
     fingerprint = hashlib.sha256(json.dumps(manifest, sort_keys=True).encode()).hexdigest()
     sources = [CONFIG, CONFIG.parent / "Base-COCO-InstanceSegmentation.yaml",
@@ -217,7 +232,8 @@ def main():
                 hashes[f"reference/{folder}/{file.name}"] = sha256(file)
         hashes["reference/archive/common.py"] = sha256(args.reference_root / "archive/common.py")
     plan = dict(seed=args.seed, epochs=args.epochs, batch=args.batch, lr=args.lr, models=args.models,
-                input_hw=list(INPUT_HW), classes=list(CHAR_CLASSES), initialization="random",
+                input_hw=list(INPUT_HW), classes=list(CHAR_CLASSES),
+                initialization="random" if args.from_scratch else "pretrained", pretrained_sha256=pretrained,
                 manifest_sha256=fingerprint, sources=hashes, torch=str(torch.__version__),
                 counts={k: len(v) for k, v in manifest["splits"].items()})
     plan_file = args.output / "plan.json"
