@@ -93,6 +93,8 @@ python scripts/estimate_draft_depth_from_predictions.py \
 
 See `scripts/README.md` and `configs/README.md` for training and evaluation commands. Before training, make sure the local dataset follows the `images/`, `detect_labels/`, and `segment_labels/` layout expected by the dataset registration code.
 
+The [hybrid_reading comparison guide](archive/comparison/README.md) covers training MTL-VDR, VDDNet, SDRNet, shipdraft and DraftFormer on the same split and comparing the native and structure-constrained readers on shared shipdraft predictions.
+
 ## Release checklist
 
 1. Ensure `data/` contains no images, annotations, or personal paths; keep only `data/README.md`.
