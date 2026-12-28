@@ -89,7 +89,7 @@ MODEL:
       ENC_ACT: "gelu"
   
   DraftFormer:
-    TRANSFORMER_DECODER_NAME: "DraftFormerDecoder"
+    TRANSFORMER_DECODER_NAME: "DraftFormerDecoder_v3"
     DEEP_SUPERVISION: True
     NO_OBJECT_WEIGHT: 0.1
     CLASS_WEIGHT: 4.0

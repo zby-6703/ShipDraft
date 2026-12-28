@@ -8,11 +8,14 @@
 - `predict_draftformer.py`：DraftFormer 通用推理脚本
 - `predict_shipdetr.py`：ShipDETR/Faster R-CNN 推理脚本
 - `evaluate_draftformer.py`、`evaluate_shipdetr.py`：模型评估脚本
+- `merge_hybrid_reading.py`：将 hybrid_reading 的 train、val、test 合并为 `all` 分割
 - `estimate_draft_depth_from_predictions.py`：从 LabelMe 风格 JSON 估计吃水深度
 
 ## 运行约定
 
 请从仓库根目录执行脚本，或直接运行 `bash scripts/run_train.sh`。所有输入、输出和权重路径都应使用命令行参数传入；示例默认使用 `./data/`、`./checkpoints/` 和 `./output/`。
+
+合并数据集后，可将 `--split` 设为 `all`，对完整样本集进行评估。
 ## 维护建议
 
 1. 脚本优先使用相对路径与参数化设计，减少环境耦合。

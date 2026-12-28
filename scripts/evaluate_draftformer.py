@@ -12,10 +12,11 @@
 使用方法:
     python scripts/evaluate_draftformer.py \
         --config-file configs/DraftFormer_HybridBackbone_HybridEncoderPixelDecoder_Dual-QuerySharedDecoder.yaml \
-        --data-dir ./data/hybrid_reading \
-        --output-dir ./output/DraftFormer_test \
-        --csv-output ./output/DraftFormer_test/test.csv \
-        --weights ./checkpoints/draftformer.pth
+        --data-dir /home/zby/data/hybrid_reading \
+        --output-dir ./output/DraftFormer_hybridbackbone_v2_m35+HybridEncoderPixelDecoder+decoderv3-T \
+        --split test \
+        --csv-output ./output/DraftFormer_hybridbackbone_v2_m35+HybridEncoderPixelDecoder+decoderv3-T/test.csv \
+        --weights /home/zby/weights/DraftFormer/ablation/DraftFormer_hybridbackbone_v2_m35+HybridEncoderPixelDecoder+decoderv3-T/model_0021999.pth
 """
 import os
 import sys
@@ -88,7 +89,7 @@ def parse_args():
     parser.add_argument(
         "--split",
         default="test",
-        choices=["train", "val", "test"],
+        choices=["train", "val", "test", "all"],
         help="评估的数据集分割",
     )
     parser.add_argument(
@@ -158,7 +159,7 @@ def parse_args():
 def load_depth_csv(csv_path: str) -> dict:
     """加载深度标注CSV文件"""
     depth_map = {}
-    with open(csv_path, "r", encoding="utf-8") as f:
+    with open(csv_path, "r", encoding="utf-8-sig", newline="") as f:
         reader = csv.DictReader(f)
         for row in reader:
             filename = str(row.get("filename", "")).strip()
