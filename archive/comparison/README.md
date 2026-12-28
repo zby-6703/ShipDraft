@@ -28,6 +28,8 @@
 
 训练从第 1 轮开始，字符分类、水体分割和吃水读数等新任务层独立初始化。两个 shipdraft 方案始终共享同一份权重。各网络可迁移的层及预训练数据来源不同。与 40 轮随机初始化实验相比，预训练和轮次两项条件都改变了。
 
+Linux 多进程加载 shipdraft 的缓存标注会占用文件描述符。本次训练在软上限 10240 时遇到 `Too many open files`。可先在启动训练的终端用 `ulimit -Sn`、`ulimit -Hn` 检查软、硬上限。硬上限允许且软上限较低时，可执行 `ulimit -Sn 262144`，仅对当前终端和子进程生效。也可在训练命令中加 `--workers 0`，由主进程加载数据。
+
 ```bash
 conda run -n draftformer --no-capture-output python -B -u -m archive.comparison \
   --data ./data/hybrid_reading \
