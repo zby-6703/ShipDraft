@@ -41,6 +41,8 @@ def _detector_key(key: str) -> str:
 
 
 def _nano_key(key):
+    if key.startswith("segmentation_head."):
+        return key
     if key.startswith("backbone.0."):
         return "backbone." + _backbone_key(key.removeprefix("backbone.0."))
     return "detector." + _detector_key(key)
@@ -60,10 +62,10 @@ def task_state(state):
     return converted
 
 
-def _position_grid(positions, hw):
-    """Resize the 24×24 Nano COCO patch grid, leaving its CLS token untouched."""
-    patches = positions[:, 1:].reshape(1, 24, 24, 384).permute(0, 3, 1, 2)
-    size = tuple(n // 16 for n in hw)
+def _position_grid(positions, size):
+    """Resize the square COCO patch grid, leaving its CLS token untouched."""
+    side = int((positions.shape[1] - 1) ** .5)
+    patches = positions[:, 1:].reshape(1, side, side, 384).permute(0, 3, 1, 2)
     patches = F.interpolate(patches.float(), size=size, mode="bicubic", align_corners=False, antialias=True)
     return torch.cat((positions[:, :1], patches.to(positions).flatten(2).transpose(1, 2)), dim=1)
 
@@ -73,7 +75,9 @@ def load_coco(model, path):
     with torch.serialization.safe_globals([argparse.Namespace]):
         source = torch.load(path, map_location="cpu", weights_only=True)["model"]
     if "backbone.0.encoder.encoder.embeddings.position_embeddings" not in source:
-        raise ValueError("Expected Nano COCO weights. Use RFMultiTask.from_checkpoint for trained weights.")
+        raise ValueError("Expected Nano COCO weights. Use from_checkpoint for trained weights.")
+    if ("segmentation_head.bias" in source) != hasattr(model, "segmentation_head"):
+        raise ValueError("Check the COCO variant: Seg Nano and detection Nano have different backbones.")
     state = {}
     for key, tensor in source.items():
         if key.startswith(("class_embed.", "transformer.enc_out_class_embed.")):
@@ -81,7 +85,7 @@ def load_coco(model, path):
         if key.startswith("transformer.enc_") and key.split(".")[2] != "0":
             continue  # Only the first proposal group is used.
         if key.endswith(".position_embeddings"):
-            tensor = _position_grid(tensor, model.hw)
+            tensor = _position_grid(tensor, model.backbone.encoder.grid)
         if key in ("refpoint_embed.weight", "query_feat.weight"):
             tensor = tensor[:model.queries]
         state[_nano_key(key)] = tensor

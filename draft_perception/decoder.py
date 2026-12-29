@@ -117,12 +117,12 @@ class DecoderLayer(nn.Module):
 
 
 class NanoDecoder(nn.Module):
-    """Decode character proposals together with an optional full-image water query."""
+    """Decode a common set of proposals. Only the earlier two-task model adds a water slot."""
 
-    def __init__(self, num_classes, queries=100, *, shared_decoder=True):
+    def __init__(self, num_classes, queries, *, depth, water_query=False):
         super().__init__()
         layer = DecoderLayer()
-        self.layers = nn.ModuleList([layer, copy.deepcopy(layer)])
+        self.layers = nn.ModuleList(copy.deepcopy(layer) for _ in range(depth))
         self.norm = nn.LayerNorm(256)
         self.ref_point_head = MLP(512, 256, 256)
         self.enc_output = nn.Linear(256, 256)
@@ -146,9 +146,9 @@ class NanoDecoder(nn.Module):
         self.refpoint_embed = nn.Embedding(queries, 4)
         self.query_feat = nn.Embedding(queries, 256)
         nn.init.zeros_(self.refpoint_embed.weight)
-        self.water_query = nn.Embedding(1, 256) if shared_decoder else None
-        # The water region can span the entire crop, independently of character proposals.
-        self.register_buffer("water_reference", torch.tensor([.5, .5, 1., 1.]), persistent=False)
+        self.water_query = nn.Embedding(1, 256) if water_query else None
+        if water_query:
+            self.register_buffer("water_reference", torch.tensor([.5, .5, 1., 1.]), persistent=False)
 
     def _proposals(self, memory, hw):
         # Keep the divisor on-device. CUDA scalar division can multiply by a
@@ -182,7 +182,7 @@ class NanoDecoder(nn.Module):
         if count < offsets.shape[1]:
             boxes = torch.cat((boxes, offsets[:, count:]), dim=1)
 
-        # Nano uses the same initial references in both decoder layers.
+        # Nano uses the same initial references in all decoder layers.
         query = self.query_feat.weight.expand(batch, -1, -1).contiguous()
         references = boxes
         if self.water_query is not None:
@@ -194,11 +194,11 @@ class NanoDecoder(nn.Module):
             query = layer(query, position, references, memory, hw)
             states.append(self.norm(query))
 
-        # Only character queries enter the class and box heads, including for auxiliary losses.
-        water = states[-1][:, -1:] if self.water_query is not None else None
-        hidden = torch.stack([state[:, :boxes.shape[1]] for state in states])
-        predictions = _refine(boxes, self.bbox_embed(hidden))
-        logits = self.class_embed(hidden)
-        first = dict(pred_logits=logits[0], pred_boxes=predictions[0])
-        characters = dict(pred_logits=logits[1], pred_boxes=predictions[1], aux_outputs=[first, encoder])
-        return characters, water
+        hidden = torch.stack(states)
+        slots = hidden[:, :, :boxes.shape[1]]
+        predictions = _refine(boxes, self.bbox_embed(slots))
+        logits = self.class_embed(slots)
+        layers = [dict(pred_logits=c, pred_boxes=b) for c, b in zip(logits, predictions)]
+        output = layers.pop()
+        output["aux_outputs"] = [*layers, encoder]
+        return output, hidden

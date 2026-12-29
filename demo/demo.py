@@ -1,16 +1,16 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
 """
-RF-DETR Nano ship draft demo pipeline.
+RF-DETR-Seg Nano ship draft demo pipeline.
 conda run -n draftformer python demo/demo.py --stage1-weights ./checkpoints/faster-rcnn.pth \
-	  --stage2-weights ./checkpoints/draft_perception_shared.pt \
+	  --stage2-weights ./checkpoints/draft_perception_seg.pt \
 	  --input ./demo --stage1-output ./output/demo_result1 \
 		--stage2-output output/demo_result2 --stage3-output output/demo_result3 \
 		--demo-vis-dir output/demo_visualizations --score-thresh 0.3 --device cuda
 
 Three stages:
 1) ROI localization (Faster R-CNN/ShipDETR): detect and crop waterlineArea.
-2) RF-DETR Nano: character detection + water segmentation.
+2) RF-DETR-Seg Nano: character and water instance segmentation.
 3) Structure-Constrained depth estimation: convert visual predictions to depth values.
 Outputs:
 - Stage1 ROI crops: output/demo_result1
@@ -481,14 +481,14 @@ def run_stage3(
 
 
 def parse_args() -> argparse.Namespace:
-	parser = argparse.ArgumentParser(description="Three-stage ship draft demo with RF-DETR Nano")
+	parser = argparse.ArgumentParser(description="Three-stage ship draft demo with RF-DETR-Seg Nano")
 	parser.add_argument("--stage1-config", default="configs/faster_rcnn_ship_component.yaml", help="Stage1 detect config")
 	parser.add_argument("--stage1-weights", required=True, help="Stage1 detect weights")
 	parser.add_argument(
 		"--stage2-config",
 		help="Select the legacy DraftFormer predictor using this configuration",
 	)
-	parser.add_argument("--stage2-weights", required=True, help="Stage2 RF-DETR Nano checkpoint or legacy weights with --stage2-config")
+	parser.add_argument("--stage2-weights", required=True, help="Stage2 RF-DETR-Seg Nano checkpoint or legacy weights with --stage2-config")
 	parser.add_argument("--input", default="./demo", help="Input image or directory")
 	parser.add_argument("--stage1-output", default="./output/demo_result1", help="Stage1 ROI output directory")
 	parser.add_argument("--stage2-output", default="./output/demo_result2", help="Stage2 output directory")
@@ -540,7 +540,7 @@ def main() -> None:
 		return
 
 	# Stage 2
-	print("\n[Stage2] Character detection and water segmentation start...")
+	print("\n[Stage2] Instance segmentation start...")
 	stage2_records = run_stage2(
 		roi_records=stage1_records,
 		config_file=args.stage2_config,

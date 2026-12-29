@@ -5,8 +5,10 @@ from pathlib import Path
 
 import cv2
 import numpy as np
+import torch
 
 from draft_bench.data import HW, PUBLIC, Crops, annotations, original_targets, scan, training_batch
+from draft_perception import INSTANCE_HW, INSTANCE_QUERIES, WATER_ID
 
 
 class DraftDataTest(unittest.TestCase):
@@ -104,6 +106,68 @@ class DraftDataTest(unittest.TestCase):
         self.assertEqual(labels.tolist(), [[5, 7], [7, -1]])
         self.assertTrue((masks[0] == -1).all())
         self.assertTrue((masks[1] == 1).any())
+
+    def test_instances_have_independent_rectangles_and_optional_water(self):
+        (self.public / "detect_labels/train/b.txt").write_text(
+            "6 0.375 0.25 0.5 0.25\n7 0.625 0.25 0.5 0.25\n"
+        )
+        data = Crops(self.public, None, scan(self.public), "train", instances=True)
+        images, boxes, labels, masks, counts = training_batch([data[0, 0], data[1, 0]])
+        self.assertEqual(images.shape, (2, 3, *INSTANCE_HW))
+        self.assertEqual(masks.shape, (2, 3, *INSTANCE_HW))
+        self.assertEqual(masks.dtype, torch.int8)
+        self.assertEqual(counts, [2, 3])
+        self.assertEqual(labels.tolist(), [[5, 7, -1], [6, 7, WATER_ID]])
+        self.assertTrue((masks[0, 2] == -1).all())
+        expected = torch.zeros_like(masks[1])
+        expected[0, 48:144, 24:120] = 1
+        expected[1, 48:144, 72:168] = 1
+        expected[2, 192:, :] = 1
+        torch.testing.assert_close(masks[1], expected)
+        torch.testing.assert_close(boxes[1], torch.tensor([
+            [.375, .25, .5, .25], [.625, .25, .5, .25], [.5, .75, 1., .5],
+        ]))
+
+    def test_instance_padding_and_water_bounds_follow_the_polygon(self):
+        # A square crop occupies the middle 192 rows. The water triangle
+        # reaches the bottom edge of the crop but must not leak into padding.
+        path = self.public / "images/train/b.png"
+        self.assertTrue(cv2.imwrite(str(path), np.ones((16, 16, 3), np.uint8)))
+        (self.public / "segment_labels/train/b.txt").write_text("0 0 0.5 1 1 0 1")
+        manifest = scan(self.public, self.hybrid)
+        data = Crops(self.public, self.hybrid, manifest, "train", instances=True)
+        _, boxes, labels, masks = data[1, 0]
+        self.assertEqual(labels.tolist(), [7, WATER_ID])
+        self.assertTrue((masks[:, :96] == -1).all())
+        self.assertTrue((masks[:, 288:] == -1).all())
+        self.assertTrue((masks[:, 96:288] >= 0).all())
+        self.assertEqual((masks[1, 216, 12].item(), masks[1, 216, 180].item()), (1, 0))
+        # A vertex on the bottom edge may be clipped during rasterization.
+        # The target box must fit the actual foreground pixels.
+        y, x = torch.where(masks[1] == 1)
+        corners = torch.tensor([x.min(), y.min(), x.max() + 1, y.max() + 1])
+        cx, cy, w, h = boxes[1] * torch.tensor([192, 384, 192, 384])
+        torch.testing.assert_close(torch.tensor([cx - w/2, cy - h/2, cx + w/2, cy + h/2]), corners.float())
+        for group in ("val", "test", "field"):
+            evaluation = Crops(self.public, self.hybrid, manifest, group, instances=True)
+            image, geometry, index = evaluation[0]
+            self.assertEqual(image.shape, (3, *INSTANCE_HW))
+            self.assertEqual(geometry["image_hw"], INSTANCE_HW)
+            self.assertEqual(index, 0)
+            self.assertEqual(len(evaluation), len(manifest["splits"][group]))
+
+    def test_instance_limit_includes_water_and_rejects_private_classes(self):
+        self._image(self.public, "train", "a.png", 1, labels="7" * INSTANCE_QUERIES, water=False)
+        manifest = scan(self.public)
+        data = Crops(self.public, None, manifest, "train", instances=True)
+        self.assertEqual(len(data[0, 0][2]), INSTANCE_QUERIES)
+        row = manifest["splits"]["train"][0]
+        row["segment"] = "0 0 0.5 1 0.5 1 1 0 1"
+        with self.assertRaisesRegex(ValueError, "60 instances"):
+            Crops(self.public, None, manifest, "train", instances=True)
+        row["detection"] = "8 0.5 0.25 0.5 0.25"
+        with self.assertRaisesRegex(ValueError, "Invalid class"):
+            Crops(self.public, None, manifest, "train", instances=True)
 
 
 if __name__ == "__main__":

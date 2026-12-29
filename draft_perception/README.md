@@ -1,83 +1,99 @@
-# 水尺双任务感知模型
+# 水尺字符与水体实例分割
 
-`RFMultiTask` 是项目默认的第二阶段模型。字符和水体共享 RF-DETR Nano 骨干与两层解码器。模型输出字符类别、检测框和水域掩码，后续读数算法从水域上缘提取水线。
-
-## 共享解码器
+默认模型 `RFDETRSegNano` 以 [RF-DETR-Seg Nano](https://rfdetr.roboflow.com/latest/learn/inference/segmentation/) 为基础。60 个查询使用同一套解码器、分类头、检测框头和掩码头。每个查询都可预测任一字符或水体。类别由分类分数决定，查询编号只在当前图内标识实例。
 
 ```mermaid
 flowchart LR
-    A[水尺裁图] --> B[DINOv2-S/16 与 P4 投影]
-    B --> C[100 个字符查询]
-    C --> D[两层共享解码器]
-    W[1 个水体查询] --> D
+    A[水尺裁图] --> B[DINOv2-S/12 与特征投影]
+    B --> C[60 个查询]
+    C --> D[四层共享解码器]
     B -->|交叉注意力| D
-    D -->|字符| E[分类头]
-    D -->|字符| F[框回归头]
-    D -->|水体| G[掩码向量]
-    B --> H[像素特征图]
-    G --> I[逐像素内积与上采样]
-    H --> I
-    I --> J[水域掩码]
+    D --> E[分类头]
+    D --> F[框回归头]
+    D --> G[掩码头]
+    B -->|步长 4 的像素特征| G
+    E --> H[按查询编号关联实例]
+    F --> H
+    G --> H
 ```
 
-1. 100 个字符查询沿用 Nano 的两阶段框提议。额外的可学习水体查询以整张裁图为参考区域，避免采样范围局限在小字符框中。
-2. 101 个查询共同做自注意力，再通过同一套可变形交叉注意力读取 P4。字符分类、框回归和匈牙利匹配只使用字符查询。水体是一个二值语义区域，同一张图上的所有水体像素共用一个查询。
-3. 掩码头将最后一层水体查询投影为 16 维向量。P4 经卷积和 PixelShuffle 生成步长为 4 的 16 通道像素特征图。每个像素与该向量做内积得到水域分数，再双线性插值到输入尺寸。BCE 和 Dice 损失通过水体查询回传到两层解码器。
+## 训练与标记
 
-## 独立使用
+- 字符按原检测框逐个生成填满的矩形掩码。左上角向下取整，右下角向上取整，右、下边界不包含在内。框重叠时保留每个实例的完整区域。字符掩码指标衡量矩形区域的重合程度，无法衡量笔画轮廓精度。
+- 水体使用原水域多边形生成掩码，从前景像素取得外接框。缺水体标注时只生成字符目标。所有实例的掩码均忽略填充区域。
+- 每层按相同的分类、框回归和掩码代价做匈牙利匹配。编码器提议只监督类别和框。后续吃水算法使用类别区分字符与水体，从水域上缘提取水线。
 
-`draft_perception/` 可单独复制到其他工程。网络和权重加载只依赖 PyTorch 与标准库，图像预测另需 NumPy 和 OpenCV。运行时不下载模型或访问外部仓库。移植时保留 [RF-DETR 授权与来源](../THIRD_PARTY.md)。
+| 模型类别 ID | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 标记 | 0 | 1 | 2 | 3 | 4 | 6 | 8 | M | water |
 
-```python
-import torch
-from draft_perception import CLASS_NAMES, IMAGE_HW, RFMultiTask
+上表是模型内部词表。原混合数据的字符检测 ID 8 表示字符 5。数据加载器先按原标注排除含字符 5 的自采图，再为水体分配模型类别。自采数据仅用于测试。
 
-model = RFMultiTask.from_checkpoint("checkpoints/draft_perception_shared.pt").eval()
-with torch.inference_mode():
-    output = model(torch.rand(1, 3, *IMAGE_HW))
-    scores, labels = output["pred_logits"].sigmoid().max(-1)
-    water = output["mask_logits"] > 0
-```
-
-输入为 RGB 浮点张量，范围 [0, 1]，默认高 512、宽 256，模型内完成归一化。字符顺序为 `0 1 2 3 4 6 8 M`。整米标记 M 独立成类。输入图像需等比缩放并居中填充。命令行预测会自动完成预处理、还原原图坐标及阈值过滤。
-
-| 输出 | 默认形状 | 含义 |
-| --- | --- | --- |
-| `pred_logits` | B × 100 × 8 | 每个查询的八类分数，使用 sigmoid |
-| `pred_boxes` | B × 100 × 4 | 画布坐标系中的归一化中心 x、y、宽、高 |
-| `mask_logits` | B × 512 × 256 | 水域原始分数，先去除填充并插值回原图，再按大于零二值化 |
-| `aux_outputs` | 两组预测 | 第一层解码结果和编码器提议，供训练监督 |
-
-```bash
-conda run -n draftformer python -m draft_perception.predict \
-  --weights ./checkpoints/draft_perception_shared.pt \
-  --input ./data/public_reading_multitask_original/images/test \
-  --output-dir ./output/perception_predictions --score-thresh 0.3
-```
-
-支持单张图和目录，可传 `--device cpu` 或 `--device cuda`。每张图生成带检测置信度的 LabelMe JSON 和叠加预览。原尺寸二值掩码可通过 `draft_perception.predict.Predictor` 返回值的 `water` 读取。JSON 只记录外轮廓。
-
-## 训练和权重
-
-- `RFMultiTask()` 默认使用共享解码器。使用 `RFMultiTask(weights="checkpoints/pretrained/rf-detr-nano.pth")` 从 [Nano COCO 权重](https://repo.roboflow.com/rfdetr/nano_coco/checkpoint_best_regular.pth) 初始化，重新训练字符分类层、水体查询和掩码头。
-- `RFMultiTask.from_checkpoint(path)` 依据权重中是否含水体查询自动选择结构，可直接恢复各自的 `best.pt` 或 `last.pt`。原 Nano 权重继续使用独立的 P4 水域头。新结构需单独训练。可通过 `model.shared_decoder` 核对当前加载的结构。
-- 训练与评测使用本仓库的 [draft_bench](../draft_bench/README.md)。下方命令只使用公开训练集与验证集。额外传 `--hybrid ./data/hybrid_reading` 才执行公开和自采测试。保留所有公开图像，排除标注含字符 5 的整张自采图。自采图不参与训练或选模。
+训练前将 [Seg Nano COCO 权重](https://repo.roboflow.com/rfdetr/rf-detr-seg-n-ft.pth) 放到 `checkpoints/pretrained/rf-detr-seg-nano.pt`。在仓库根目录执行以下命令，只读取公开训练集和验证集。
 
 ```bash
 bash scripts/run_train.sh --epochs 30 --batch 16
 ```
 
-训练脚本优先查找 `./data/public_reading_multitask_original`，找不到时查找 `$HOME/data/public_reading_multitask_original`。可用 `--public` 指定其他位置。
+脚本优先查找 `./data/public_reading_multitask_original`，其次查找 `$HOME/data/public_reading_multitask_original`。可用 `--public` 和 `--output` 指定路径。恢复同一实验加 `--resume`。数据划分、训练和评测细节见 [draft_bench](../draft_bench/README.md)。
 
-最佳权重保存为 `output/draft_perception/rf_shared/best.pt`，可直接传给预测命令或三阶段 Demo 的 `--stage2-weights`。断点恢复加 `--resume`。复现旧模型使用 `RFMultiTask(shared_decoder=False)` 或训练参数 `--models rf`。同一训练计划下对照两版可用 `--models rf_shared rf --output ./output/decoder_comparison`。独立实现的随机初始化顺序与早期外部实现有差异，使用相同种子从 COCO 重新训练也可能得到不同结果。
+## 推理与读数接口
 
-## 代码分工
+默认最佳权重为 `output/draft_perception/rf_seg/best.pt`，可直接传给裁图预测或三阶段 Demo 的 `--stage2-weights`。以下示例将该文件保存在 `checkpoints/draft_perception_seg.pt` 后使用。
 
-| 文件 | 内容 |
+```bash
+conda run -n draftformer python -m draft_perception.predict \
+  --weights ./checkpoints/draft_perception_seg.pt \
+  --input ./data/public_reading_multitask_original/images/val \
+  --output-dir ./output/perception_predictions --score-thresh 0.3
+```
+
+每张裁图输出三份同名文件。NPZ 保存完整实例，JSON 兼容现有读数脚本，JPG 显示叠加预览。
+
+| NPZ 字段 | 含义 |
 | --- | --- |
-| [model.py](model.py) | 模型入口、输入归一化、双任务前向 |
-| [backbone.py](backbone.py) | DINOv2-S/16 窗口注意力与 P4 投影 |
-| [decoder.py](decoder.py) | 字符提议、水体查询、两层共享解码、字符分类与框回归 |
-| [heads.py](heads.py) | 水体查询驱动的掩码头和原版 P4 水域头 |
-| [weights.py](weights.py) | COCO 初始化、位置编码插值、原有权重键名映射 |
-| [geometry.py](geometry.py)、[predict.py](predict.py) | 推理预处理、坐标还原、预测与导出 |
+| `query_ids` | 保留下来的原始查询编号，范围 0 至 59，跨帧不保证相同 |
+| `labels`、`class_names` | 各实例的类别 ID 和完整类别词表 |
+| `scores`、`boxes` | 置信度和原图像素坐标系下的 xyxy 框 |
+| `masks` | 形状为 K × H × W 的原图布尔掩码，与框一一对应 |
+
+LabelMe JSON 用 `group_id` 关联同一查询的字符框和掩码轮廓。水体在 JSON 中仅输出多边形，避免读数器把外接框填成水域。NPZ 保留所有类别的框和逐像素掩码，包括空掩码。
+
+```python
+from pathlib import Path
+from draft_perception.predict import Predictor
+
+predict = Predictor("checkpoints/draft_perception_seg.pt", device="cpu")
+result = predict(Path("crop.jpg"))
+objects = result.instances
+names = result.names        # 送入读数器的字符名称
+boxes = result.boxes        # 相应字符框
+scores = result.scores
+water = result.water        # 所有保留的 water 掩码的并集，无水体时全为 False
+```
+
+## 独立网络
+
+网络只依赖 PyTorch，裁图推理另需 NumPy 和 OpenCV。无需安装外部 RF-DETR 包，运行时不下载权重。移植代码时保留[来源与许可证](../THIRD_PARTY.md)。
+
+```python
+import torch
+from draft_perception import INSTANCE_HW, RFDETRSegNano
+
+model = RFDETRSegNano.from_checkpoint("checkpoints/draft_perception_seg.pt").eval()
+with torch.inference_mode():
+    output = model(torch.rand(1, 3, *INSTANCE_HW))
+```
+
+默认输入为等比缩放并居中填充的 RGB 浮点张量，范围 [0, 1]，高 384、宽 192。模型内部归一化。
+
+| 输出 | 默认形状 | 含义 |
+| --- | --- | --- |
+| `pred_logits` | B × 60 × 9 | 对每个查询取 sigmoid 后最高分类分数和类别 |
+| `pred_boxes` | B × 60 × 4 | 画布上的归一化中心 x、y、宽、高 |
+| `pred_masks` | B × 60 × 96 × 48 | 掩码原始分数，恢复画布、移除填充、插值回原图后按大于零二值化 |
+| `aux_outputs` | 4 组 | 前三层解码结果和编码器提议，中间层掩码只在训练时生成 |
+
+[model.py](model.py) 负责模型组装与断点恢复，[backbone.py](backbone.py)、[decoder.py](decoder.py) 和 [segmentation.py](segmentation.py) 分别实现骨干、解码器与实例掩码头。[weights.py](weights.py) 迁移 COCO 权重。[geometry.py](geometry.py) 和 [predict.py](predict.py) 负责图像坐标和结果导出。
+
+早期 Nano 的独立水域头和专用水体查询版本由 `RFMultiTask` 保留。推理自动识别旧权重，旧模型的 `result.instances` 为 `None`。训练实例分割模型需使用 Seg Nano 对应的预训练文件。

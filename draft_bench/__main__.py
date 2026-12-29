@@ -1,4 +1,4 @@
-"""Train RF-DETR Nano on public data, optionally comparing it with RT-DETRv4-S."""
+"""Train RF-DETR-Seg Nano on public draft crops or reproduce the earlier baselines."""
 import argparse
 import gc
 import math
@@ -11,15 +11,16 @@ from torch.utils.data import DataLoader
 
 from archive.comparison.data import order_for
 from archive.shipdraft.runtime import configure, read_json, save_checkpoint, sha256, write_json
-from draft_perception import RFMultiTask
+from draft_perception import INSTANCE_HW, INSTANCE_NAMES, INSTANCE_QUERIES, RFDETRSegNano, RFMultiTask
 
 from .data import HW, PUBLIC, Crops, scan, training_batch
 from .evaluate import benchmark, eval_batch, evaluate
-from .losses import detection_loss, water_loss
+from .losses import detection_loss, instance_loss, water_loss
 from .rt import RTMultiTask
 
 RF_COCO = "rf-detr-nano.pth"
 MODELS = {
+    "rf_seg": (RFDETRSegNano, "rf-detr-seg-nano.pt"),
     "rf_shared": (RFMultiTask, RF_COCO),
     "rf": (RFMultiTask, RF_COCO),
     "rt": (RTMultiTask, "rtv4_hgnetv2_s_coco.pth"),
@@ -30,12 +31,14 @@ def build(args, name, *, pretrained=True):
     configure(args.seed, threads=3)
     model, file = MODELS[name]
     weights = args.weights / file if pretrained or name == "rt" else None
+    if name == "rf_seg":
+        return model(weights=weights).cuda()
     options = {} if name == "rt" else {"shared_decoder": name == "rf_shared"}
     return model(len(PUBLIC), weights, hw=HW, **options).cuda()
 
 
-def loader(args, manifest, group):
-    data = Crops(args.public, args.hybrid, manifest, group)
+def loader(args, manifest, group, name):
+    data = Crops(args.public, args.hybrid, manifest, group, instances=name == "rf_seg")
     train = group == "train"
     return DataLoader(data, batch_size=args.batch, sampler=[] if train else None,
                       collate_fn=training_batch if train else eval_batch,
@@ -49,8 +52,10 @@ def train(args, name, manifest):
     if (folder / "complete.json").exists():
         return
     net = build(args, name)
-    train_data = loader(args, manifest, "train")
-    val_data = loader(args, manifest, "val")
+    train_data = loader(args, manifest, "train", name)
+    val_data = loader(args, manifest, "val", name)
+    classes = INSTANCE_NAMES if name == "rf_seg" else PUBLIC
+    mask_key = "instance_mask" if name == "rf_seg" else "water"
     # The P4 projector uses the head learning rate, as in the original Nano run.
     backbone = set((net.backbone if name == "rt" else net.backbone.encoder).parameters())
     groups = [dict(params=[p for p in net.parameters() if (p in backbone) == is_backbone])
@@ -83,14 +88,18 @@ def train(args, name, manifest):
             optimizer.zero_grad(set_to_none=True)
             with torch.autocast("cuda", dtype=torch.bfloat16):
                 pred = net(images)
-            det = detection_loss(pred, boxes, labels, counts)
-            water = water_loss(pred["mask_logits"], masks)
-            (det + water).backward()
+            if name == "rf_seg":
+                det, mask = instance_loss(pred, boxes, labels, masks, counts)
+            else:
+                det = detection_loss(pred, boxes, labels, counts)
+                mask = water_loss(pred["mask_logits"], masks)
+            (det + mask).backward()
             torch.nn.utils.clip_grad_norm_(net.parameters(), 1., error_if_nonfinite=True)
             optimizer.step()
-            totals += torch.stack((det.detach(), water.detach())) * len(images)
-        det, water = (totals / len(train_data.dataset)).tolist()
-        entry = dict(epoch=epoch, detection=det, water=water, lr=lr, train_seconds=time.monotonic()-start)
+            totals += torch.stack((det.detach(), mask.detach())) * len(images)
+        det, mask = (totals / len(train_data.dataset)).tolist()
+        entry = dict(epoch=epoch, detection=det, lr=lr, train_seconds=time.monotonic()-start)
+        entry[mask_key] = mask
         if epoch == 1 or epoch % 2 == 0 or epoch == args.epochs:
             val = evaluate(net, val_data)
             score = .5 * (val["ap"] + val["water_iou"])
@@ -98,12 +107,13 @@ def train(args, name, manifest):
             if score > best:
                 best = score
                 save_checkpoint(folder / "best.pt", dict(model=net.state_dict(), epoch=epoch, score=score,
-                                                        hw=HW, classes=PUBLIC))
+                                                        hw=net.hw, classes=classes))
         history.append(entry)
         write_json(folder / "history.json", history)
         save_checkpoint(folder / "last.pt", dict(model=net.state_dict(), optimizer=optimizer.state_dict(),
-                        history=history, best=best, cpu=torch.random.get_rng_state(), cuda=torch.cuda.get_rng_state()))
-        msg = f"{name} {epoch}/{args.epochs} det={det:.4f} water={water:.4f} train={entry['train_seconds']:.1f}s"
+                        hw=net.hw, classes=classes, history=history, best=best,
+                        cpu=torch.random.get_rng_state(), cuda=torch.cuda.get_rng_state()))
+        msg = f"{name} {epoch}/{args.epochs} det={det:.4f} {mask_key}={mask:.4f} train={entry['train_seconds']:.1f}s"
         if "val" in entry:
             msg += f" val AP={val['ap']:.4f} AP50={val['ap50']:.4f} IoU={val['water_iou']:.4f} best={best:.4f}"
         print(msg, flush=True)
@@ -119,11 +129,11 @@ def test(args, name, manifest):
     selected = read_json(folder / "complete.json")
     if selected["epoch"] != state["epoch"] or selected["score"] != state["score"]:
         raise ValueError("Checkpoint does not match the validation selection")
-    stats = benchmark(net, Crops(args.public, args.hybrid, manifest, "val")[0][0])
+    stats = benchmark(net, Crops(args.public, args.hybrid, manifest, "val", instances=name == "rf_seg")[0][0])
     report = dict(epoch=state["epoch"], validation=selected["val"], speed=stats)
     print(name, stats, flush=True)
     for group in ("test", "field"):
-        result = evaluate(net, loader(args, manifest, group), folder / group)
+        result = evaluate(net, loader(args, manifest, group, name), folder / group)
         print(name, group, result["ap"], result["water_iou"], result["reading"], flush=True)
         report[group] = result
     return report
@@ -133,8 +143,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--public", type=Path, required=True)
     parser.add_argument("--hybrid", type=Path, help="Include the public and filtered field tests")
-    parser.add_argument("--models", nargs="+", choices=MODELS, default=["rf_shared"],
-                        help="Use rf_shared (default) for shared decoding or rf for the original Nano water head.")
+    parser.add_argument("--models", nargs="+", choices=MODELS, default=["rf_seg"],
+                        help="rf_seg uses 60 interchangeable instance queries. Other names reproduce baselines.")
     parser.add_argument("--weights", type=Path, default=Path("checkpoints/pretrained"))
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--epochs", type=int, default=30)
@@ -155,6 +165,11 @@ def main():
                 hw=list(HW), classes=list(PUBLIC), gpu=torch.cuda.get_device_name(),
                 versions={k: version(k) for k in ("torch", "torchvision", "pycocotools")},
                 weights={file: sha256(args.weights / file) for file in files})
+    if "rf_seg" in args.models:
+        plan["rf_seg"] = dict(hw=list(INSTANCE_HW), classes=list(INSTANCE_NAMES),
+                              queries=INSTANCE_QUERIES, character_masks="filled_boxes")
+        if len(args.models) == 1:
+            plan.update(hw=list(INSTANCE_HW), classes=list(INSTANCE_NAMES))
     args.output.mkdir(parents=True, exist_ok=True)
     if any(args.output.iterdir()):
         if not args.resume:

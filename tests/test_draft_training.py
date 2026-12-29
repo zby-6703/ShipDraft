@@ -85,7 +85,8 @@ class TrainingTest(unittest.TestCase):
             torch.save(dict(model=model.state_dict(), hw=model.hw, classes=PUBLIC), checkpoint)
             restored = RFMultiTask.from_checkpoint(checkpoint).eval()
             self.assertTrue(restored.shared_decoder)
-            torch.testing.assert_close(restored(image), model(image), atol=0, rtol=0)
+            torch.testing.assert_close(restored.state_dict(), model.state_dict(), atol=0, rtol=0)
+            torch.testing.assert_close(restored(image), model(image))
             torch.save(dict(model=model.state_dict(), hw=model.hw, classes=PUBLIC[::-1]), checkpoint)
             with self.assertRaisesRegex(ValueError, "character order"):
                 RFMultiTask.from_checkpoint(checkpoint)
@@ -98,7 +99,8 @@ class TrainingTest(unittest.TestCase):
             torch.save(dict(model=model.state_dict(), hw=model.hw), checkpoint)
             restored = RFMultiTask.from_checkpoint(checkpoint).eval()
             self.assertFalse(restored.shared_decoder)
-            torch.testing.assert_close(restored(image), model(image), atol=0, rtol=0)
+            torch.testing.assert_close(restored.state_dict(), model.state_dict(), atol=0, rtol=0)
+            torch.testing.assert_close(restored(image), model(image))
 
     def test_legacy_task_key_mapping(self):
         original = {

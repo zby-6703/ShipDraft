@@ -1,4 +1,4 @@
-"""Windowed DINOv2-S/16 and single-scale P4 projector for RF-DETR Nano.
+"""DINOv2-S and single-scale projector for RF-DETR Nano and Seg Nano.
 
 Adapted from Roboflow RF-DETR 1.14.2 (rfdetr/models/backbone), Apache-2.0.
 Copyright (c) 2025 Roboflow. All Rights Reserved.
@@ -12,9 +12,9 @@ from torch.nn import functional as F
 
 
 class WindowEmbeddings(nn.Module):
-    """Add positions on the full patch grid, then partition into four windows."""
+    """Seg Nano attends to the full grid. Detection Nano partitions it into four windows."""
 
-    def __init__(self, grid):
+    def __init__(self, grid, patch_size, windowed):
         super().__init__()
         h, w = grid
         self.cls_token = nn.Parameter(torch.zeros(1, 1, 384))
@@ -22,13 +22,16 @@ class WindowEmbeddings(nn.Module):
         self.mask_token = nn.Parameter(torch.zeros(1, 384))
         self.position_embeddings = nn.Parameter(torch.empty(1, h * w + 1, 384))
         nn.init.trunc_normal_(self.position_embeddings, std=.02)
-        self.patch = nn.Conv2d(3, 384, kernel_size=16, stride=16)
+        self.patch = nn.Conv2d(3, 384, kernel_size=patch_size, stride=patch_size)
+        self.windowed = windowed
 
     def forward(self, images):
         patches = self.patch(images.to(self.patch.weight.dtype))
         b, c, h, w = patches.shape
         tokens = torch.cat((self.cls_token.expand(b, -1, -1), patches.flatten(2).transpose(1, 2)), 1)
         tokens = tokens + self.position_embeddings
+        if not self.windowed:
+            return tokens
         windows = tokens[:, 1:].reshape(b * 2, h // 2, 2, w // 2, c).transpose(1, 2)
         return torch.cat((tokens[:, :1].repeat(4, 1, 1), windows.reshape(b * 4, -1, c)), 1)
 
@@ -79,12 +82,12 @@ class Block(nn.Module):
 
 
 class WindowEncoder(nn.Module):
-    def __init__(self, grid):
+    def __init__(self, grid, patch_size, windowed):
         super().__init__()
         self.grid = grid
-        self.embeddings = WindowEmbeddings(grid)
-        # Nano uses global attention in blocks 4, 7 and 10 (one-based).
-        self.blocks = nn.ModuleList(Block(i in (4, 7, 10)) for i in range(1, 13))
+        self.embeddings = WindowEmbeddings(grid, patch_size, windowed)
+        # Only the four-window variant needs to merge windows for global attention.
+        self.blocks = nn.ModuleList(Block(windowed and i in (4, 7, 10)) for i in range(1, 13))
         self.norm = nn.LayerNorm(384, eps=1e-6)
 
     def forward(self, images):
@@ -100,7 +103,9 @@ class WindowEncoder(nn.Module):
         features = []
         for stage_tokens in stages:
             patches = self.norm(stage_tokens)[:, 1:]
-            grid = patches.reshape(b * 2, 2, h // 2, w // 2, 384).transpose(1, 2)
+            grid = patches
+            if self.embeddings.windowed:
+                grid = patches.reshape(b * 2, 2, h // 2, w // 2, 384).transpose(1, 2)
             features.append(grid.reshape(b, h, w, 384).permute(0, 3, 1, 2).contiguous())
         return torch.cat(features, dim=1)
 
@@ -137,14 +142,16 @@ class P4Projector(nn.Module):
 
 
 class NanoBackbone(nn.Module):
-    """Project normalized BCHW images to a 256-channel, stride-16 feature map."""
+    """Project RGB tensors to a 256-channel map at the backbone patch stride."""
 
-    def __init__(self, hw=(512, 256)):
+    def __init__(self, hw=(512, 256), *, segmentation=False):
         super().__init__()
         self.hw = tuple(hw)
-        if len(self.hw) != 2 or any(n <= 0 or n % 32 for n in self.hw):
-            raise ValueError("Nano expects positive image dimensions divisible by 32")
-        self.encoder = WindowEncoder(tuple(n // 16 for n in self.hw))
+        patch = 12 if segmentation else 16
+        divisor = patch if segmentation else 2 * patch
+        if len(self.hw) != 2 or any(n <= 0 or n % divisor for n in self.hw):
+            raise ValueError(f"Nano expects positive image dimensions divisible by {divisor}")
+        self.encoder = WindowEncoder(tuple(n // patch for n in self.hw), patch, windowed=not segmentation)
         self.projector = P4Projector()
 
     def forward(self, images):
