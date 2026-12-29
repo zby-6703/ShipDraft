@@ -1,104 +1,77 @@
-# DraftFormer
+# ShipDraft
 
-船舶吃水深度估计的完整工程实现。项目将船舶区域定位、多任务视觉解析和结构约束深度估计串联为一条可复现的推理流程。
+[English](README_EN.md)
 
-[English version](README_EN.md)
+从水尺裁图估计船舶吃水深度。主模型使用 **RF-DETR-Seg Nano**，训练和推理的输入均为 **512 × 256（高 × 宽）**。60 个查询共享两层解码器，每个查询同时输出类别、边界框和实例掩码。字符和水体由类别区分。推理时将结果还原到原图坐标，再用结构约束算法计算吃水深度。
 
-## 项目流程
+## 目录
 
-1. **区域定位**（`shipdetr/`）：使用 ShipDETR 或 Faster R-CNN 定位 `waterlineArea` 区域。
-2. **多任务解析**（`draft_perception/`）使用两层共享解码器的 RF-DETR-Seg Nano，60 个查询统一分割刻度字符和水体。训练和推理均使用 512×256（高×宽）输入。
-3. **深度估计与评估**（`utils/`）：根据检测、分割结果和结构先验估计吃水深度，并计算检测、分割和深度指标。
+| 路径 | 用途 |
+| --- | --- |
+| [shipdraft/vision/](shipdraft/vision/) | 主模型、预训练权重导入 |
+| [shipdraft/](shipdraft/) | 数据、训练、推理、评估和[吃水算法](shipdraft/algorithm.py) |
+| [archive/](archive/) | 独立的对比模型和消融实验，新实验的代码也放在这里 |
+| [checkpoints/](checkpoints/README.md) | 本地预训练权重和选定的模型权重 |
+| `runs/` | 每次实验的设置、检查点和结果，仅保存在本地 |
+| `shipdetr/`、`tools/`、`tests/` | 区域定位、辅助工具和测试 |
+| `docs/` | 本地文档 |
 
-## 仓库结构
+## 环境和权重
 
-```text
-DraftFormer/
-├── draft_perception/  # 独立的 RF-DETR-Seg Nano 实例分割模型及推理
-├── draft_bench/       # 训练、验证和跨数据集评测
-├── DraftFormer/       # 原版模型，保留用于复现
-├── shipdetr/          # 区域定位模型
-├── utils/             # 深度估计算法与评估指标
-├── configs/           # YAML 配置
-├── scripts/           # 训练、推理和评估脚本
-├── demo/              # 三阶段示例和可视化结果
-├── checkpoints/       # 本地模型权重
-└── data/              # 本地数据目录（当前不公开）
-```
-
-## 环境安装
-
-[默认感知模型](draft_perception/README.md)只需 PyTorch，裁图推理另需 NumPy、OpenCV。无需安装 RF-DETR 或下载其源码。完整三阶段流程的区域定位仍需要 Detectron2。所有命令在仓库根目录执行。
+在仓库根目录使用 Python 3.11 或更高版本，先安装与本机 CUDA 匹配的 PyTorch 和 torchvision。训练和整套评估使用支持 BF16 的 CUDA 设备。单图和目录推理也支持 CPU。主模型直接使用本仓库的 PyTorch 实现，无需安装 RF-DETR。区域定位、历史工具和归档实验可能另需 Detectron2 等依赖。
 
 ```bash
-conda run -n draftformer python -m pip install -r draft_perception/requirements.txt
+conda run -n draftformer python -m pip install -r requirements.txt
 ```
 
-训练和区域定位使用项目环境，安装时确保 PyTorch、torchvision、CUDA 与 Detectron2 匹配。其他组件的依赖见 `requirements.txt`。
+训练默认从 `checkpoints/pretrained/rf-detr-seg-nano.pt` 初始化。推理和独立评估默认加载 `checkpoints/draft_perception_seg.pt`。使用 `--weights` 可以分别指定对应的权重，详见[权重说明](checkpoints/README.md)。
 
-## 数据与权重
+## 数据
 
-数据和模型权重仅在本地保存。裁图推理与三阶段 Demo 默认共用 `checkpoints/draft_perception_seg.pt`。可将训练生成的 `rf_seg/best.pt` 放到该位置，或通过 `--weights` 和 Demo 的 `--stage2-weights` 分别指定其他权重。详见[权重说明](checkpoints/README.md)与[数据布局](data/README.md)。
+默认根目录为 `~/data/shipdraft`，可用 `--data` 指定同时包含两个数据集的上级目录。每幅原图和同名的 LabelMe JSON 放在一起。例如 `MLT-VDR/test/VDR_0.jpg` 对应 `MLT-VDR/test/VDR_0.json`。
 
-## 快速使用
+| 相对目录 | 图像数 | 有吃水真值 | 用途 |
+| --- | ---: | ---: | --- |
+| `MLT-VDR/train/` | 966 | 908 | 视觉模型训练 |
+| `MLT-VDR/val/` | 107 | 102 | 验证与选模 |
+| `MLT-VDR/test/` | 45 | 44 | 公开测试，结果目录为 `test/` |
+| `PLC/test/` | 731 | 709 | 平陆运河独立测试，结果目录为 `field/` |
 
-### 训练与裁图推理
+公开集保留原始划分和全部样本，重复图像只记录在实验清单中。PLC 取自文件名含 `pl_` 的自采图像，排除含字符 `5` 的整张图。PLC 只在测试时读取。主模型的训练与选模均不使用吃水真值。
+
+- JSON 的 `imagePath` 为同目录下的原图文件名，`imageData` 为 `null`，图像尺寸和坐标均按原图记录。
+- `shapes` 中的字符为 `0 1 2 3 4 6 8 M`，类型为 `rectangle`。加载时独立填充每个框生成字符掩码。水体使用标签 `water` 和类型 `polygon`。缺少水体标注时保留字符监督。
+- 顶层字段 `"draft depth"` 存放以米为单位的数值。原记录为空时保留 `null`，计算读数指标时跳过该真值。PLC 另有 `source_split` 用于恢复原测试顺序。
+
+日常训练与评估直接加载 JSON。仅从旧格式重建数据时使用[转换脚本](shipdraft/convert.py)。它核对公开图像和混合数据中的同名图像，读取原 YOLO 标注和读数表，将成对的图片与 JSON 写入新目录。目标数据集非空时拒绝覆盖。
 
 ```bash
-bash scripts/run_train.sh
-
-conda run -n draftformer python -m draft_perception.predict \
-  --weights ./output/draft_perception/rf_seg/best.pt \
-  --input ./data/public_reading_multitask_original/images/test \
-  --output-dir ./output/perception_predictions
+conda run -n draftformer python -m shipdraft.convert \
+  --public ~/data/public_reading_multitask_original --hybrid ~/data/hybrid_reading \
+  --destination ~/data/shipdraft
 ```
 
-### Faster R-CNN 区域定位
+## 训练、评估与推理
 
 ```bash
-conda run -n draftformer python -m scripts.predict_shipdetr \
-  --config-file ./configs/faster_rcnn_ship_component.yaml \
-  --weights ./checkpoints/faster-rcnn.pth \
-  --input ./demo \
-  --output-dir ./output/stage1 \
-  --save-vis --save-json
+# 仅用公开训练集和验证集，训练结束后统一测试
+conda run -n draftformer --no-capture-output python -m shipdraft.train \
+  --output runs/seg_nano_120 --epochs 120 --batch 16 --evaluate
+
+# 独立复测某次训练选出的最佳权重
+conda run -n draftformer --no-capture-output python -m shipdraft.evaluate \
+  --weights runs/seg_nano_120/best.pt
+
+# 使用默认权重推理单幅裁图或整个目录
+conda run -n draftformer python -m shipdraft.predict --input ~/data/shipdraft/MLT-VDR/test
+
+conda run -n draftformer python -m unittest discover -s tests -v
 ```
 
-如需使用 ShipDETR，请提供与 `configs/shipdetr_ship_component.yaml` 匹配的 ShipDETR 权重。
+省略输出目录时，程序在 `runs/` 下按任务和时间创建目录。指定推理输出目录使用 `--output-dir`。恢复训练时沿用原来的参数和 `--output`，加上 `--resume`。
 
-### 三阶段 Demo
+- 训练保存 `plan.json`、`manifest.json`、`history.json`、`last.pt` 和 `best.pt`。按验证集字符框 AP 与水体 IoU 的平均值选模。`--evaluate` 将选定权重的测试结果写入本次实验的 `evaluation/`。
+- 评估输出 `summary.json`，以及两套测试集各自的指标、逐图读数和实例预测。速度为单张输入的模型前向耗时。读数误差仅统计有真值且成功读数的图像，覆盖率以全部有真值的图像为分母。
+- 推理导出预览图、保留查询编号和原图掩码的 NPZ，以及可在 LabelMe 中打开的预测 JSON。预测读数使用 `predicted_depth_m` 和 `reading_status`，与标注真值分开保存。
 
-默认使用 Nano 权重。复现原版 DraftFormer 时，需同时传入旧权重和对应的 `--stage2-config`。
-
-```bash
-conda run -n draftformer python demo/demo.py \
-  --stage1-weights ./checkpoints/faster-rcnn.pth \
-  --input ./demo \
-  --stage1-output ./output/demo_result1 \
-  --stage2-output ./output/demo_result2 \
-  --stage3-output ./output/demo_result3 \
-  --demo-vis-dir ./output/demo_visualizations \
-  --score-thresh 0.3 \
-  --device cuda
-```
-
-### 从预测结果估计吃水深度
-
-```bash
-conda run -n draftformer python -m scripts.estimate_draft_depth_from_predictions \
-  --input ./output/demo_result2 \
-  --output ./output/demo_result3/predictions_depth.csv
-```
-
-训练和评估示例见 `scripts/README.md`、`configs/README.md`。训练前请确认本地数据目录结构与数据注册代码中的 `images/`、`detect_labels/` 和 `segment_labels/` 相符。
-
-仅使用公开水尺数据微调 RT-DETRv4-S 和 RF-DETR Nano，比较字符检测、水域分割和自采图像上的结构读数，请参阅[轻量双任务模型对照](draft_bench/README.md)。
-
-在同一数据划分上重训 MTL-VDR、VDDNet、SDRNet、shipdraft 和 DraftFormer，并比较 shipdraft 的原生读数与结构约束读数，请参阅 [hybrid_reading 对比实验](archive/comparison/README.md)。
-
-## 公开发布前检查
-
-1. 确认 `data/` 中没有数据集、标注或个人路径；仅保留 `data/README.md`。
-2. 将权重作为 GitHub Release 附件发布，并确认下载说明和文件名正确。
-3. 在干净环境中按本 README 验证导入、推理和 demo 命令。
-4. 发布前补充论文引用、许可证和数据集许可信息（如适用）。
+[归档对比实验](archive/comparison/README.md)使用独立入口。旧版 DraftFormer 的专用可视化工具依赖历史版本中的模型及配置。第三方代码来源见 [THIRD_PARTY.md](THIRD_PARTY.md)。

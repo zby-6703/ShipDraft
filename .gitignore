@@ -1,5 +1,5 @@
-# output dir
-/output/
+# Local experiments
+/runs/
 instant_test_output
 inference_test_output
 
@@ -10,8 +10,6 @@ inference_test_output
 !/projects/DensePose/doc/images/*.jpg
 !docs/images/*.png
 !docs/images/*.jpg
-!demo/*.png
-!demo/*.jpg
 
 # compilation and distribution
 __pycache__
@@ -27,6 +25,7 @@ wheels/
 
 # pytorch/python/numpy formats
 /checkpoints/pretrained/
+/checkpoints/archive/
 /checkpoints/*.pt
 *.pth
 *.pkl
@@ -87,7 +86,6 @@ results/evaluation_results/**/*.txt
 
 # local data and output directories
 /data/*
-!/data/README.md
 /output/
 mydata/
 !mydata/README.md

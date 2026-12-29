@@ -6,16 +6,16 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from draft_bench.evaluate import instance_observations
-from draft_bench.metrics import InstanceMetrics
-from draft_perception import INSTANCE_NAMES, RFDETRSegNano, WATER_ID
+from shipdraft.evaluate import instance_observations
+from shipdraft.metrics import InstanceMetrics
+from shipdraft.vision import INSTANCE_NAMES, RFDETRSegNano, WATER_ID
 
 WEIGHTS = Path(__file__).resolve().parents[1] / "checkpoints/pretrained/rf-detr-seg-nano.pt"
 
 
 class SegNanoTest(unittest.TestCase):
     def test_sixty_uniform_slots_and_two_layers(self):
-        net = RFDETRSegNano(hw=(144, 72))
+        net = RFDETRSegNano()
         self.assertEqual(len(net.detector.layers), 2)
         self.assertEqual(len(net.segmentation_head.blocks), 2)
         self.assertFalse(any("water" in key for key in net.state_dict()))
@@ -24,7 +24,7 @@ class SegNanoTest(unittest.TestCase):
         for layer in [out, *out["aux_outputs"][:-1]]:
             self.assertEqual(layer["pred_logits"].shape, (2, 60, 9))
             self.assertEqual(layer["pred_boxes"].shape, (2, 60, 4))
-            self.assertEqual(layer["pred_masks"].shape, (2, 60, 36, 18))
+            self.assertEqual(layer["pred_masks"].shape, (2, 60, 128, 64))
         self.assertNotIn("pred_masks", out["aux_outputs"][-1])
         out["pred_masks"].mean().backward()
         gradients = net.detector.query_feat.weight.grad
@@ -41,7 +41,7 @@ class SegNanoTest(unittest.TestCase):
         inputs = []
         patch = net.backbone.encoder.embeddings.patch
         handle = patch.register_forward_pre_hook(lambda _, args: inputs.append(args[0]))
-        features = net._features(image)
+        features = net.backbone((image - net.mean) / net.std)
         handle.remove()
         normalized = (image - net.mean) / net.std
         torch.testing.assert_close(inputs[0], torch.nn.functional.pad(normalized, (0, 8, 0, 4)))
@@ -57,35 +57,33 @@ class SegNanoTest(unittest.TestCase):
     def test_reload_instance_checkpoint_preserves_depth_and_query_order(self):
         with tempfile.TemporaryDirectory() as tmp, torch.inference_mode():
             path = Path(tmp) / "seg.pt"
-            for depth in (2, 4):
-                with self.subTest(depth=depth):
-                    hw = (512, 256) if depth == 2 else (384, 192)
-                    model = RFDETRSegNano(hw=hw, depth=depth).eval()
-                    images = torch.rand(1, 3, *model.hw)
-                    torch.save(dict(model=model.state_dict(), classes=INSTANCE_NAMES, hw=model.hw), path)
-                    restored = RFDETRSegNano.from_checkpoint(path).eval()
-                    self.assertIsInstance(restored, RFDETRSegNano)
-                    self.assertEqual(len(restored.detector.layers), depth)
-                    self.assertEqual(len(restored.segmentation_head.blocks), depth)
-                    torch.testing.assert_close(restored(images), model(images))
-                    torch.save(model.state_dict(), path)
-                    self.assertEqual(RFDETRSegNano.from_checkpoint(path).hw, hw)
+            net = RFDETRSegNano().eval()
+            image = torch.rand(1, 3, *net.hw)
+            torch.save(dict(model=net.state_dict(), hw=net.hw, classes=INSTANCE_NAMES), path)
+            restored = RFDETRSegNano.from_checkpoint(path).eval()
+            torch.testing.assert_close(restored(image), net(image))
+            torch.save(net.state_dict(), path)
+            self.assertEqual(RFDETRSegNano.from_checkpoint(path).hw, (512, 256))
+
+    def test_reject_incompatible_checkpoint(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "other.pt"
+            torch.save(dict(hw=(384, 192), model={}), path)
+            with self.assertRaisesRegex(ValueError, "512x256"):
+                RFDETRSegNano.from_checkpoint(path)
+            torch.save(dict(model={}, classes=INSTANCE_NAMES[::-1]), path)
+            with self.assertRaisesRegex(ValueError, "class order"):
+                RFDETRSegNano.from_checkpoint(path)
 
     @unittest.skipUnless(WEIGHTS.is_file(), "Requires local Seg Nano COCO weights")
-    def test_coco_transfer_keeps_identical_first_two_layers_and_heads(self):
-        with torch.random.fork_rng(devices=[]):
-            torch.random.default_generator.manual_seed(3408)
-            full = RFDETRSegNano(WEIGHTS, depth=4).state_dict()
-            torch.random.default_generator.manual_seed(3408)
-            small = RFDETRSegNano(WEIGHTS).state_dict()
-        dropped = ("detector.layers.2.", "detector.layers.3.",
-                   "segmentation_head.blocks.2.", "segmentation_head.blocks.3.")
-        expected = {key: value for key, value in full.items() if not key.startswith(dropped)}
-        torch.testing.assert_close(small, expected, rtol=0, atol=0)
-
-    def test_reject_unsupported_depth(self):
-        with self.assertRaisesRegex(ValueError, "depth"):
-            RFDETRSegNano(depth=0)
+    def test_coco_transfer_keeps_only_first_two_layers_and_sixty_queries(self):
+        model = RFDETRSegNano(WEIGHTS)
+        self.assertEqual(len(model.detector.layers), 2)
+        self.assertEqual(len(model.segmentation_head.blocks), 2)
+        self.assertEqual(model.detector.query_feat.weight.shape, (60, 256))
+        self.assertEqual(model.backbone.encoder.embeddings.position_embeddings.shape, (1, 947, 384))
+        for head in (model.detector.class_embed, model.detector.enc_class):
+            torch.testing.assert_close(head.bias.sigmoid(), torch.full((9,), .01))
 
     def test_query_index_has_no_semantic_role(self):
         geo = dict(original_hw=(8, 8), image_hw=(8, 8), resized_hw=(8, 8),

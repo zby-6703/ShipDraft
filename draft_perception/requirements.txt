@@ -1,4 +1,0 @@
-# The network itself uses only PyTorch. The CLI also needs OpenCV and NumPy.
-torch>=2.6
-numpy>=1.23
-opencv-python>=4.8

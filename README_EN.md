@@ -1,104 +1,56 @@
-# DraftFormer
-
-An end-to-end implementation for ship draft-depth estimation. The project combines ship-region localization, multi-task visual parsing, and structure-constrained depth estimation into a reproducible inference pipeline.
+# ShipDraft
 
 [中文说明](README.md)
 
-## Pipeline
+ShipDraft estimates vessel draft from a cropped draft scale. The RF-DETR-Seg Nano model uses **512 × 256** images (height × width) for training and inference. All 60 queries share a two-layer decoder and predict a class, box and instance mask. The [structure-constrained reader](shipdraft/algorithm.py) estimates draft in metres from character boxes and the water mask in the original image coordinates.
 
-1. **Region localization** (`shipdetr/`): ShipDETR or Faster R-CNN detects the `waterlineArea` region.
-2. **Multi-task parsing** (`draft_perception/`) uses RF-DETR-Seg Nano with two shared decoder layers and 60 interchangeable queries to segment character and water instances. Training and inference use 512×256 inputs (height × width).
-3. **Depth estimation and evaluation** (`utils/`): geometric/structural priors convert predictions into draft depth and evaluation metrics.
+## Layout
 
-## Repository layout
+- [shipdraft/](shipdraft/) contains the main [vision model](shipdraft/vision/), data loader, training, inference, evaluation and reading algorithm.
+- [archive/](archive/) holds separate implementations of comparisons and ablations. Put new variants here to keep the main model independent.
+- [checkpoints/](checkpoints/README.md) holds local initializers and selected weights. Each experiment writes to a separate directory under `runs/`.
+- `shipdetr/` provides region localization. `tools/`, `tests/` and `docs/` hold utilities, tests and local documentation.
 
-```text
-DraftFormer/
-├── draft_perception/  # Standalone RF-DETR-Seg Nano perception and inference
-├── draft_bench/       # Training, validation and cross-dataset evaluation
-├── DraftFormer/       # Original model for reproducing earlier work
-├── shipdetr/          # Region localization models
-├── utils/             # Depth algorithms and evaluation metrics
-├── configs/           # YAML configurations
-├── scripts/           # Training, inference, and evaluation scripts
-├── demo/              # Three-stage demo and visualizations
-├── checkpoints/       # Local model weights
-└── data/              # Local data directory (not public)
-```
+## Setup
 
-## Installation
-
-The [default perception model](draft_perception/README.md) uses PyTorch. Crop inference adds NumPy and OpenCV. No RF-DETR checkout or package is required. The region locator in the full demo still needs Detectron2. Run commands from the repository root.
+Use Python 3.11 or newer in the `draftformer` environment. Install a compatible PyTorch and torchvision pair for your CUDA version before installing the remaining dependencies. Training and benchmark evaluation use a BF16-capable CUDA device. Crop prediction also supports CPU. The vision model runs locally without an RF-DETR checkout or package.
 
 ```bash
-conda run -n draftformer python -m pip install -r draft_perception/requirements.txt
+conda run -n draftformer python -m pip install -r requirements.txt
 ```
 
-For training and localization, match PyTorch, torchvision, CUDA and Detectron2 versions. See `requirements.txt` for the rest of the project.
+The default training initializer is `checkpoints/pretrained/rf-detr-seg-nano.pt`. Prediction and evaluation load `checkpoints/draft_perception_seg.pt`. Each command accepts its own `--weights` override. See [checkpoints](checkpoints/README.md) and [third-party notices](THIRD_PARTY.md).
 
-## Data and checkpoints
+## LabelMe data
 
-Keep datasets and weights local. Crop inference and the demo both default to `checkpoints/draft_perception_seg.pt`. Store a trained `rf_seg/best.pt` there or specify a different checkpoint with `--weights` for crops and `--stage2-weights` for the demo. See [checkpoint instructions](checkpoints/README.md) and the [dataset layout](data/README.md).
+The default root is `~/data/shipdraft`. Pass the parent of both datasets to `--data`. Each image has a same-stem JSON file in the same directory.
 
-## Quick start
+| Directory | Images | Reference depths | Purpose |
+| --- | ---: | ---: | --- |
+| `MLT-VDR/train` | 966 | 908 | Visual training |
+| `MLT-VDR/val` | 107 | 102 | Checkpoint selection |
+| `MLT-VDR/test` | 45 | 44 | Public test |
+| `PLC/test` | 731 | 709 | Independent Pinglu Canal test |
 
-### Training and crop inference
+Keep every public image in its original split, including duplicates. PLC contains locally collected images with `pl_` in the name, excluding entire images containing the glyph `5`. Training and selection use only public visual annotations.
+
+Use the original filename for `imagePath`, set `imageData` to `null`, and store coordinates in original pixels. Use `rectangle` for characters `0 1 2 3 4 6 8 M` and `polygon` for `water`. Training fills each character rectangle independently. The top-level field `"draft depth"` stores a number in metres or `null` for missing ground truth. PLC uses `source_split` to preserve evaluation order. [The one-time converter](shipdraft/convert.py) reads the legacy annotations and depth tables. Routine loading only needs the image and JSON pairs.
+
+## Run from the repository root
 
 ```bash
-bash scripts/run_train.sh
+conda run -n draftformer --no-capture-output python -m shipdraft.train \
+  --output runs/seg_nano_120 --epochs 120 --batch 16 --evaluate
 
-conda run -n draftformer python -m draft_perception.predict \
-  --weights ./output/draft_perception/rf_seg/best.pt \
-  --input ./data/public_reading_multitask_original/images/test \
-  --output-dir ./output/perception_predictions
+conda run -n draftformer --no-capture-output python -m shipdraft.evaluate \
+  --weights runs/seg_nano_120/best.pt
+
+conda run -n draftformer python -m shipdraft.predict --input ~/data/shipdraft/MLT-VDR/test
+conda run -n draftformer python -m unittest discover -s tests -v
 ```
 
-### Faster R-CNN region localization
+The training run stores the plan, data manifest, history, `last.pt` and `best.pt`. Add `--resume` with the original settings and `--output` directory to resume. The selection score averages validation character box AP and water IoU. With `--evaluate`, both tests run after selection. Evaluation writes `summary.json` and per-image results under `test/` and `field/`. Reading errors use successful predictions with ground truth. Coverage uses all samples with ground truth.
 
-```bash
-conda run -n draftformer python -m scripts.predict_shipdetr \
-  --config-file ./configs/faster_rcnn_ship_component.yaml \
-  --weights ./checkpoints/faster-rcnn.pth \
-  --input ./demo \
-  --output-dir ./output/stage1 \
-  --save-vis --save-json
-```
+Prediction accepts an image or directory. Use `--output-dir` to override the timestamped run directory. Outputs include JPEG previews, NPZ instance arrays with query IDs and LabelMe JSON with `predicted_depth_m` and `reading_status`.
 
-For ShipDETR, provide a checkpoint compatible with `configs/shipdetr_ship_component.yaml`.
-
-### Three-stage demo
-
-The default predictor uses Nano weights. To reproduce the original DraftFormer pipeline, supply its weights and matching `--stage2-config`.
-
-```bash
-conda run -n draftformer python demo/demo.py \
-  --stage1-weights ./checkpoints/faster-rcnn.pth \
-  --input ./demo \
-  --stage1-output ./output/demo_result1 \
-  --stage2-output ./output/demo_result2 \
-  --stage3-output ./output/demo_result3 \
-  --demo-vis-dir ./output/demo_visualizations \
-  --score-thresh 0.3 \
-  --device cuda
-```
-
-### Estimate depth from predictions
-
-```bash
-conda run -n draftformer python -m scripts.estimate_draft_depth_from_predictions \
-  --input ./output/demo_result2 \
-  --output ./output/demo_result3/predictions_depth.csv
-```
-
-See `scripts/README.md` and `configs/README.md` for training and evaluation commands. Before training, make sure the local dataset follows the `images/`, `detect_labels/`, and `segment_labels/` layout expected by the dataset registration code.
-
-The [lightweight multi-task comparison](draft_bench/README.md) fine-tunes RT-DETRv4-S and RF-DETR Nano on public data and evaluates character detection, water segmentation and structure-constrained readings on separate public and field test sets.
-
-The [hybrid_reading comparison guide](archive/comparison/README.md) covers training MTL-VDR, VDDNet, SDRNet, shipdraft and DraftFormer on the same split and comparing the native and structure-constrained readers on shared shipdraft predictions.
-
-## Release checklist
-
-1. Ensure `data/` contains no images, annotations, or personal paths; keep only `data/README.md`.
-2. Publish checkpoints as GitHub Release assets and verify the download instructions and filenames.
-3. Re-run imports, inference, and the demo in a clean environment.
-4. Add the paper citation, software license, and dataset license information before publication where applicable.
+[Comparison experiments](archive/comparison/README.md) have separate entry points. Region localization and older tools can require additional dependencies such as Detectron2. The DraftFormer-specific visualization tools require the historical model and configuration.

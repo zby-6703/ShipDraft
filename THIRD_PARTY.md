@@ -3,8 +3,8 @@
 ## RT-DETRv4
 
 The HGNetv2 backbone, hybrid encoder, attention and decoder components in
-`archive/shipdraft/{backbone,encoder,visual}.py` and the detection path in
-`draft_bench/rt.py` adapt [RT-DETRv4](https://github.com/AIMIA-PKU/RT-DETRv4),
+`archive/shipdraft/{backbone,encoder,visual}.py` adapt
+[RT-DETRv4](https://github.com/AIMIA-PKU/RT-DETRv4),
 which builds on D-FINE and DEIM. The comparison uses rectangular feature maps,
 character classifiers and a water head. It omits teacher distillation and
 denoising during fine-tuning. See the [Apache 2.0 license](licenses/RT-DETRv4.txt).
@@ -15,16 +15,15 @@ denoising during fine-tuning. See the [Apache 2.0 license](licenses/RT-DETRv4.tx
 
 ## RF-DETR
 
-`draft_perception/backbone.py` and `draft_perception/decoder.py` adapt the
+`shipdraft/vision/backbone.py` and `shipdraft/vision/decoder.py` adapt the
 Nano backbone, projector, LW-DETR detector, transformer and deformable
 attention in [RF-DETR](https://github.com/roboflow/rf-detr) 1.14.2.
 The local PyTorch implementation uses one feature scale and one query group.
-`draft_perception/segmentation.py` adapts the spatial and query projections
-in RF-DETR's `models/heads/segmentation.py`. The default Seg Nano model
-uses a rectangular input, 60 queries and nine classes for draft-scale
-characters and water. The earlier detection variants with a dedicated
-water query or a dense P4 water head remain available for comparison.
-`draft_perception/weights.py` imports the Nano weights
+`shipdraft/vision/segmentation.py` adapts the spatial and query projections
+in RF-DETR's `models/heads/segmentation.py`. The ShipDraft Seg Nano model
+uses a rectangular input, two decoder layers, 60 queries and nine classes
+for draft-scale characters and water.
+`shipdraft/vision/weights.py` imports the Nano weights
 from a local checkpoint. No RF-DETR installation is required.
 See the [Apache 2.0 license](licenses/RF-DETR.txt).
 

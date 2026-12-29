@@ -1,4 +1,4 @@
-"""Generic COCO/ImageNet initialization for the five comparison networks."""
+"""Generic COCO/ImageNet initialization for the archived comparison networks."""
 from pathlib import Path
 
 import torch
@@ -11,7 +11,6 @@ FILES = {
     "vddnet": ("resnet50-11ad3fa6.pth",),
     "sdrnet": ("hrnet_w18_small_imagenet.pt", "resnet18-f37072fd.pth"),
     "shipdraft": ("rtv4_hgnetv2_s_coco.pth",),
-    "draftformer": ("resnet50-11ad3fa6.pth",),
 }
 
 
@@ -36,39 +35,6 @@ def load_visual(visual, source):
     return tuple("visual." + name + "." for name in prefixes)
 
 
-def load_resnet50(backbone, state):
-    """Map torchvision ResNet-50 into Detectron2's stem and residual blocks only."""
-    from detectron2.modeling.backbone.resnet import BottleneckBlock
-
-    targets = {"conv1": "stem.conv1", "bn1": "stem.conv1.norm"}
-    parts = ["stem."]
-    for i, expected in enumerate((3, 4, 6, 3), 1):
-        stage = f"res{i+1}"
-        blocks = [j for j, block in enumerate(getattr(backbone, stage)) if isinstance(block, BottleneckBlock)]
-        if len(blocks) != expected:
-            raise ValueError(f"{stage} does not match ResNet-50")
-        for j, block in enumerate(blocks):
-            src, dst = f"layer{i}.{j}", f"{stage}.{block}"
-            parts.append(dst + ".")
-            for k in (1, 2, 3):
-                targets[f"{src}.conv{k}"] = f"{dst}.conv{k}"
-                targets[f"{src}.bn{k}"] = f"{dst}.conv{k}.norm"
-            if j == 0:
-                targets[f"{src}.downsample.0"] = dst + ".shortcut"
-                targets[f"{src}.downsample.1"] = dst + ".shortcut.norm"
-    converted = {}
-    for key, value in state.items():
-        if key.startswith("fc."):
-            continue
-        module, field = key.rsplit(".", 1)
-        converted[f"{targets[module]}.{field}"] = value
-    expected_keys = {k for k in backbone.state_dict() if k.startswith(tuple(parts))}
-    if set(converted) != expected_keys:
-        raise ValueError(f"Incomplete ResNet-50 transfer: {sorted(set(converted) ^ expected_keys)}")
-    backbone.load_state_dict(converted, strict=False)
-    return tuple("backbone." + part for part in parts)
-
-
 def initialized_model(name, folder, hashes):
     """Construct an independently initialized model and record the parameter coverage."""
     paths = [folder / file for file in FILES[name]]
@@ -90,10 +56,7 @@ def initialized_model(name, folder, hashes):
                 parts += ("neck.",) + tuple(f"head.{n}." for n, _ in net.head.named_children() if n != "cls_preds")
         else:
             state = torch.load(paths[0], map_location="cpu", weights_only=True)
-            if name == "shipdraft":
-                parts = load_visual(net.visual, state["ema"]["module"])
-            else:
-                parts = load_resnet50(net.backbone, state)
+            parts = load_visual(net.visual, state["ema"]["module"])
     transferred = {k: p.numel() for k, p in net.named_parameters() if k.startswith(parts)}
     if not transferred:
         raise ValueError(f"No parameters were loaded for {name}")

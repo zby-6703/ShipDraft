@@ -1,4 +1,4 @@
-"""Train five networks and compare six readers on a shared hybrid_reading split."""
+"""Run the archived comparisons on the public LabelMe splits."""
 import argparse
 import csv
 import gc
@@ -15,7 +15,7 @@ from torch.utils.data import DataLoader
 from archive.shipdraft.metrics import metrics, paired
 from archive.shipdraft.runtime import configure, read_json, save_checkpoint, sha256, write_json
 from .data import CHAR_CLASSES, INPUT_HW, Crops, collate, order_for, scan
-from .models import CONFIG, LITERATURE, MODELS, ROOT, build, class_weights, predict, reference_modules
+from .models import LITERATURE, MODELS, ROOT, build, class_weights, predict, reference_modules
 from .models import structure_reader, train_loss
 from .pretrained import fingerprints, initialized_model
 
@@ -139,7 +139,7 @@ def fit(args, manifest, name, plan):
         stats = {}
         if phase in ("joint", "residual"):
             stats, _ = evaluate(name, net, val)
-            primary = stats["draftformer_structure" if name == "draftformer" else name]
+            primary = stats[name]
             score = primary["penalized_mae_cm"] if primary["measured"] else math.inf
             if best is None or score < best[0]:
                 best = (score, epoch)
@@ -192,7 +192,7 @@ def report(path, names):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--data", required=True, type=Path)
+    p.add_argument("--data", type=Path, default=Path.home() / "data" / "shipdraft")
     p.add_argument("--reference-root", type=Path, help="Local ShipDraft-QueryResearch source checkout")
     p.add_argument("--output", required=True, type=Path)
     p.add_argument("--models", nargs="+", default=list(MODELS), choices=MODELS)
@@ -222,9 +222,8 @@ def main():
     pretrained = {} if args.from_scratch else fingerprints(args.pretrained_dir, args.models)
     manifest = scan(args.data)
     fingerprint = hashlib.sha256(json.dumps(manifest, sort_keys=True).encode()).hexdigest()
-    sources = [CONFIG, CONFIG.parent / "Base-COCO-InstanceSegmentation.yaml",
-               *sorted((ROOT / "archive").rglob("*.py")), *sorted((ROOT / "DraftFormer").rglob("*.py")),
-               *sorted((ROOT / "utils/algorithms").glob("*.py"))]
+    sources = [*sorted((ROOT / "archive").rglob("*.py")), ROOT / "shipdraft/algorithm.py",
+               ROOT / "shipdraft/data.py", ROOT / "shipdraft/vision/model.py"]
     hashes = {str(file.relative_to(ROOT)): sha256(file) for file in sources}
     if args.reference_root:
         for folder in ("archive/_literature", "shipdraft-e2e"):

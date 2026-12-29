@@ -1,4 +1,5 @@
-"""Small synthetic cases for the hybrid_reading comparison, independent of local data."""
+"""Small synthetic cases for the archived comparison, independent of local data."""
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -15,35 +16,35 @@ from archive.shipdraft.geometry import CHAR_CLASSES, letterbox_geometry, transfo
 
 
 class ComparisonTest(unittest.TestCase):
-    def test_manifest_keeps_holdouts_and_filters_only_training(self):
+    def test_archive_reads_public_labelme_splits(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            for split, samples in (("train", [1, 1, 2, 3, 4]), ("val", [3]), ("test", [2])):
-                for folder in ("images", "detect_labels", "segment_labels"):
-                    (root / folder / split).mkdir(parents=True)
-                csv = ["filename,true_depth"]
-                for index, value in enumerate(samples):
-                    image = np.full((32, 32, 3), value, np.uint8)
-                    cv2.imwrite(str(root / "images" / split / f"{index}.png"), image)
-                    csv.append(f"{index}.png," + ("" if value == 4 or split == "test" else "2.3"))
-                    if split == "train":
-                        for kind in ("detect_labels", "segment_labels"):
-                            (root / kind / split / f"{index}.txt").write_text("0 0.1 0.2 0.1 0.1")
-                (root / f"{split}_draft_values.csv").write_text("\n".join(csv))
+            for split in ("train", "val", "test"):
+                folder = root / "MLT-VDR" / split
+                folder.mkdir(parents=True)
+                for i in range(2):
+                    image = folder / f"{i}.png"
+                    cv2.imwrite(str(image), np.zeros((32, 32, 3), np.uint8))
+                    doc = dict(imagePath=image.name, imageHeight=32, imageWidth=32, shapes=[
+                        dict(label="M", shape_type="rectangle", points=[[1, 1], [6, 9]]),
+                        dict(label="water", shape_type="polygon", points=[[0, 20], [30, 20], [30, 30]])])
+                    doc["draft depth"] = 2.3 if i == 0 else None
+                    image.with_suffix(".json").write_text(json.dumps(doc))
             manifest = scan(root)
-            self.assertEqual(manifest["excluded_counts"], {"duplicate": 3, "partial": 1})
+            self.assertEqual(manifest["excluded_counts"], {"partial": 1})
             self.assertEqual(len(manifest["splits"]["train"]), 1)
-            self.assertIsNone(manifest["splits"]["test"][0]["truth"])
+            self.assertIsNone(manifest["splits"]["test"][1]["truth"])
 
     def test_numeric_and_meter_glyphs(self):
-        row = dict(hw=(200, 100), truth=2.9, segment="0 0 .7 1 .7 1 1 0 1",
-                   detection="7 .6 .2 .15 .1\n3 .4 .2 .15 .1\n8 .4 .5 .15 .1\n5 .6 .5 .15 .1")
+        row = dict(hw=(200, 100), truth=2.9, polygon=[[0, 140], [100, 140], [100, 200], [0, 200]],
+                   boxes=[[52.5, 30, 67.5, 50], [32.5, 30, 47.5, 50],
+                          [32.5, 90, 47.5, 110], [52.5, 90, 67.5, 110]], labels=[7, 3, 2, 5])
         boxes, glyphs, labels, _ = annotations(row)
-        self.assertEqual([CHAR_CLASSES[i] for i in labels], list("0356"))
+        self.assertEqual([CHAR_CLASSES[i] for i in labels], list("0326"))
         pairs = paired_rows(boxes, glyphs)
-        self.assertEqual(pairs, [(1, 0, 30), (2, 3, 56)])
+        self.assertEqual(pairs, [(1, 0, 30), (2, 3, 26)])
         sample = ship_targets(row, boxes, labels, pairs)
-        self.assertEqual(sample["target"]["classes"].tolist(), [14, 27])
+        self.assertEqual(sample["target"]["classes"].tolist(), [14, 12])
         self.assertAlmostEqual(float(sample["input"]["points"][0, 1]), .25)
         empty = ship_targets(row, boxes, labels, [])
         self.assertEqual(empty["target"]["role_boxes"].shape, (0, 2, 4))

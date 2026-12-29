@@ -13,14 +13,11 @@ import archive
 from archive.shipdraft.geometry import CHAR_CLASSES, INPUT_HW, inverse_points
 from archive.shipdraft.losses import TrainingLoss
 from archive.shipdraft.model import PointDraft
-from utils.algorithms.structure_constrained_vessel_draft_depth_estimation import (
-    StructureConstrainedVesselDraftDepthEstimation,
-)
+from shipdraft.algorithm import StructureConstrainedVesselDraftDepthEstimation
 
 ROOT = Path(__file__).resolve().parents[2]
-CONFIG = ROOT / "configs/DraftFormer_HybridBackbone_HybridEncoderPixelDecoder_Dual-QuerySharedDecoder.yaml"
 LITERATURE = ("mtlvdr", "vddnet")
-MODELS = (*LITERATURE, "sdrnet", "shipdraft", "draftformer")
+MODELS = (*LITERATURE, "sdrnet", "shipdraft")
 
 
 def reference_modules(source):
@@ -55,43 +52,7 @@ def build(name):
         for head in (net.visual.enc_char_score, net.visual.point_head.classifier):
             torch.nn.init.constant_(head.bias, -4.59512)
         return net
-    if name != "draftformer":
-        raise ValueError(name)
-    from detectron2.config import get_cfg
-    from detectron2.modeling import build_model
-    from detectron2.projects.deeplab import add_deeplab_config
-    from DraftFormer import add_draftformer_config
-    cfg = get_cfg()
-    add_deeplab_config(cfg)
-    add_draftformer_config(cfg)
-    cfg.merge_from_file(str(CONFIG))
-    cfg.MODEL.WEIGHTS = ""
-    cfg.MODEL.RESNETS.NORM = "BN"  # Frozen ImageNet statistics are unavailable from scratch.
-    cfg.MODEL.SEM_SEG_HEAD.NUM_CLASSES = len(CHAR_CLASSES)
-    cfg.INPUT.FORMAT = "RGB"
-    return build_model(cfg)
-
-
-def draft_inputs(images, targets=None):
-    from detectron2.structures import Boxes, Instances
-    h, w = INPUT_HW
-    batch = [dict(image=x * 255, height=h, width=w) for x in images]
-    if targets is not None:
-        for data, t in zip(batch, targets, strict=True):
-            inst = Instances((h, w))
-            labels = t["char_labels"]
-            inst.gt_classes = torch.cat((labels, labels.new_tensor([len(CHAR_CLASSES)]))).to(images.device)
-            boxes = box_convert(t["char_boxes"], "cxcywh", "xyxy") * torch.tensor([w, h, w, h])
-            # The detector uses only boxes, and the water matcher uses only masks.
-            water = t["mask"] > 0
-            y, x = torch.where(water)
-            bounds = torch.tensor([[x.min(), y.min(), x.max()+1, y.max()+1]])
-            inst.gt_boxes = Boxes(torch.cat((boxes, bounds)).to(images.device))
-            masks = torch.zeros((len(labels)+1, h, w), dtype=torch.bool, device=images.device)
-            masks[-1].copy_(water)
-            inst.gt_masks = masks
-            data["instances"] = inst
-    return batch
+    raise ValueError(name)
 
 
 def class_weights(name, dataset, device):
@@ -126,14 +87,13 @@ def train_loss(name, net, phase, images, targets, samples, weights):
     if name == "shipdraft":
         output, details = net(images, [t["geometry"] for t in targets], return_training=True)
         return TrainingLoss("v5")(net, output, details, targets, samples)[0]
-    with torch.autocast("cuda", dtype=torch.bfloat16):
-        return net(draft_inputs(images, targets))["total_loss"]
+    raise ValueError(name)
 
 
 def structure_reader():
     reader = StructureConstrainedVesselDraftDepthEstimation(class_names=CHAR_CLASSES, water_class_id=1,
                                                             min_confidence=.1)
-    # Match both numeric detectors' vocabulary without changing the meter grid.
+    # Match the numeric detector vocabulary without changing the meter grid.
     for row in reader.matcher.template.sequence:
         if row["dec_char"] == "M":
             row["dec_char"] = "0"
@@ -182,11 +142,4 @@ def predict(name, net, images, geometries, reader):
         batch = zip(geometries, boxes, labels.cpu().numpy(), scores.cpu().numpy(), masks, strict=True)
         return {name: [(v, "ok") for v in output["draft_m"].tolist()],
                 "shipdraft_structure": [structured(reader, *entry) for entry in batch]}
-    readings = []
-    for out, geo in zip(net(draft_inputs(images)), geometries, strict=True):
-        det = out["instances"].to("cpu")
-        wet = out["sem_seg"][0].cpu().numpy()
-        threshold = max(.1, wet.max() * .3) if wet.max() > 1 else .5
-        readings.append(structured(reader, geo, det.pred_boxes.tensor.numpy(), det.pred_classes.numpy(),
-                                   det.scores.numpy(), wet > threshold))
-    return {"draftformer_structure": readings}
+    raise ValueError(name)

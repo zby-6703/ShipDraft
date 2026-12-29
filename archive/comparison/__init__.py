@@ -1,1 +1,1 @@
-"""Controlled comparisons on hybrid_reading."""
+"""Controlled comparisons on the public LabelMe splits."""

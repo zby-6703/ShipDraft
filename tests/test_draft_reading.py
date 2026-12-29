@@ -4,7 +4,7 @@ import unittest
 
 import numpy as np
 
-from draft_bench.reading import Reader
+from shipdraft.reading import Reader
 
 
 class ReaderTest(unittest.TestCase):

@@ -1,0 +1,6 @@
+"""ShipDraft instance segmentation."""
+from .model import CLASS_NAMES, IMAGE_HW, INSTANCE_DEPTH, INSTANCE_NAMES, INSTANCE_QUERIES, WATER_ID, RFDETRSegNano
+
+__all__ = [
+    "CLASS_NAMES", "IMAGE_HW", "INSTANCE_DEPTH", "INSTANCE_NAMES", "INSTANCE_QUERIES", "WATER_ID", "RFDETRSegNano",
+]

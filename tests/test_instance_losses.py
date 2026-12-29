@@ -4,7 +4,7 @@ import unittest
 import torch
 from torch.nn import functional as F
 
-from draft_bench.losses import detection_loss, instance_loss
+from shipdraft.losses import detection_loss, instance_loss
 
 
 class InstanceLossTest(unittest.TestCase):

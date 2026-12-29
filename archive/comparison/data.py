@@ -1,78 +1,31 @@
-"""One image manifest and one deterministic view schedule for all five networks."""
-import csv
-import hashlib
+"""Adapt the public ShipDraft LabelMe splits to the archived models' supervision."""
 import math
-from collections import Counter
 from pathlib import Path
 
-import cv2
 import numpy as np
 import torch
 
 from archive.shipdraft.data import polygon_mask
 from archive.shipdraft.geometry import CHAR_CLASSES, INPUT_HW, preprocess_image, transform_boxes, transform_points
-
-YOLO = ("0", "1", "2", "3", "4", "6", "8", "M", "5")
+from shipdraft.data import FOLDERS, load_split
+from shipdraft.vision import CLASS_NAMES
 
 
 def scan(root):
-    """Keep evaluation splits intact. Never train on repeated pixels or partial labels."""
-    seen, splits, excluded = {}, {}, []
-    for split in ("test", "val", "train"):
-        with (root / f"{split}_draft_values.csv").open(encoding="utf-8-sig", newline="") as stream:
-            rows = list(csv.DictReader(stream))
-        depths = {r["filename"]: float(r["true_depth"]) if r["true_depth"].strip() else None for r in rows}
-        files = sorted(p for p in (root / "images" / split).iterdir() if p.suffix.lower() in (".jpg", ".png"))
-        if len(rows) != len(depths) or set(depths) != {p.name for p in files}:
-            raise ValueError(f"CSV and image names do not match uniquely in {split}")
-        splits[split] = []
-        for path in files:
-            image = cv2.imread(str(path))
-            if image is None:
-                raise ValueError(f"Cannot read {path}")
-            h, w = image.shape[:2]
-            key = hashlib.sha256(image).hexdigest()
-            depth = depths[path.name]
-            if depth is not None and not math.isfinite(depth):
-                raise ValueError(f"Invalid depth for {path}")
-            row = dict(name=path.name, hw=(h, w), pixels=key, truth=depth)
-            if split == "train":
-                det, seg = [(root / kind / split / f"{path.stem}.txt").read_text(encoding="utf-8-sig").strip()
-                            for kind in ("detect_labels", "segment_labels")]
-                if key in seen or depth is None or not det or not seg:
-                    excluded.append(dict(name=path.name, reason="duplicate" if key in seen else "partial",
-                                         duplicate_of=seen.get(key)))
-                    continue
-                row.update(detection=det, segment=seg)
-            elif key in seen:
-                raise ValueError(f"Overlapping evaluation images: {seen[key]} and {path}")
-            seen[key] = f"{split}/{path.name}"
-            splits[split].append(row)
-    return dict(splits=splits, excluded=excluded,
-                excluded_counts=dict(Counter(row["reason"] for row in excluded)))
+    """The archived joint objectives require reference readings and water during training."""
+    splits = {group: load_split(root, group) for group in ("train", "val", "test")}
+    excluded = [dict(name=row["name"], reason="partial") for row in splits["train"]
+                if row["truth"] is None or row["polygon"] is None]
+    splits["train"] = [row for row in splits["train"] if row["truth"] is not None and row["polygon"] is not None]
+    return dict(splits=splits, excluded=excluded, excluded_counts={"partial": len(excluded)})
 
 
 def annotations(row):
-    h, w = row["hw"]
-    boxes, glyphs = [], []
-    for line in row["detection"].splitlines():
-        category, x, y, bw, bh = map(float, line.split())
-        if not category.is_integer() or not 0 <= category < len(YOLO):
-            raise ValueError(f"Invalid class in {row['name']}")
-        glyphs.append(YOLO[int(category)])
-        boxes.append([(x-bw/2)*w, (y-bh/2)*h, (x+bw/2)*w, (y+bh/2)*h])
-    boxes = np.clip(boxes, 0, (w, h, w, h))
-    if not (boxes[:, 2:] > boxes[:, :2]).all() or len(boxes) > 90:
-        raise ValueError(f"Invalid boxes in {row['name']}")
-    if len(row["segment"].splitlines()) != 1:
-        raise ValueError(f"Expected one water polygon in {row['name']}")
-    category, *coords = map(float, row["segment"].split())
-    polygon = np.array(coords).reshape(-1, 2)
-    if category != 0 or len(polygon) < 3 or not np.isfinite(polygon).all():
-        raise ValueError(f"Invalid polygon in {row['name']}")
-    # A right-hand M denotes zero tenths. The archived readers use eight numeric glyphs.
+    boxes = np.asarray(row["boxes"], dtype=float)
+    glyphs = [CLASS_NAMES[i] for i in row["labels"]]
+    # A right-hand M denotes zero tenths in the archived numeric vocabulary.
     labels = torch.tensor([CHAR_CLASSES.index("0" if c == "M" else c) for c in glyphs])
-    return boxes, glyphs, labels, polygon.clip(0, 1) * (w, h)
+    return boxes, glyphs, labels, np.asarray(row["polygon"], dtype=float)
 
 
 def paired_rows(boxes, glyphs):
@@ -131,7 +84,7 @@ def sdr_targets(boxes, pairs, geometry, mask, truth):
 
 class Crops(torch.utils.data.Dataset):
     def __init__(self, root, manifest, split, model):
-        self.folder = Path(root) / "images" / split
+        self.folder = Path(root) / FOLDERS[split]
         self.rows = manifest["splits"][split]
         self.training = split == "train"
         self.model = model

@@ -4,7 +4,7 @@ import unittest
 
 import numpy as np
 
-from draft_bench.metrics import Metrics
+from shipdraft.metrics import Metrics
 
 
 class MetricsTest(unittest.TestCase):
