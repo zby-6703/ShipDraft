@@ -151,12 +151,12 @@ def _instance_targets(boxes, labels, polygon, geo):
 
 
 class Crops(torch.utils.data.Dataset):
-    def __init__(self, public, hybrid, manifest, group, *, instances=False):
+    def __init__(self, public, hybrid, manifest, group, *, instances=False, instance_hw=INSTANCE_HW):
         self.root = hybrid if group == "field" else public
         self.rows = manifest["splits"][group]
         self.train = group == "train"
         self.instances = instances
-        self.hw = INSTANCE_HW if instances else HW
+        self.hw = instance_hw if instances else HW
         if self.train:
             if any("pl_" in r["name"].lower() or r["split"] != "train" for r in self.rows):
                 raise ValueError("Only public training images allowed")

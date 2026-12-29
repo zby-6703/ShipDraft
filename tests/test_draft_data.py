@@ -107,6 +107,18 @@ class DraftDataTest(unittest.TestCase):
         self.assertTrue((masks[0] == -1).all())
         self.assertTrue((masks[1] == 1).any())
 
+    def test_instance_inputs_match_detection_baselines_and_support_legacy_size(self):
+        manifest = scan(self.public)
+        self.assertEqual(INSTANCE_HW, HW)
+        self.assertEqual(INSTANCE_HW, (512, 256))
+        for group, item in (("train", (0, 3408)), ("val", 0)):
+            args = (self.public, None, manifest, group)
+            baseline = Crops(*args)[item][0]
+            current = Crops(*args, instances=True)[item][0]
+            torch.testing.assert_close(current, baseline, rtol=0, atol=0)
+            legacy = Crops(*args, instances=True, instance_hw=(384, 192))[item][0]
+            self.assertEqual(legacy.shape, (3, 384, 192))
+
     def test_instances_have_independent_rectangles_and_optional_water(self):
         (self.public / "detect_labels/train/b.txt").write_text(
             "6 0.375 0.25 0.5 0.25\n7 0.625 0.25 0.5 0.25\n"
@@ -120,16 +132,16 @@ class DraftDataTest(unittest.TestCase):
         self.assertEqual(labels.tolist(), [[5, 7, -1], [6, 7, WATER_ID]])
         self.assertTrue((masks[0, 2] == -1).all())
         expected = torch.zeros_like(masks[1])
-        expected[0, 48:144, 24:120] = 1
-        expected[1, 48:144, 72:168] = 1
-        expected[2, 192:, :] = 1
+        expected[0, 64:192, 32:160] = 1
+        expected[1, 64:192, 96:224] = 1
+        expected[2, 256:, :] = 1
         torch.testing.assert_close(masks[1], expected)
         torch.testing.assert_close(boxes[1], torch.tensor([
             [.375, .25, .5, .25], [.625, .25, .5, .25], [.5, .75, 1., .5],
         ]))
 
     def test_instance_padding_and_water_bounds_follow_the_polygon(self):
-        # A square crop occupies the middle 192 rows. The water triangle
+        # A square crop occupies the middle 256 rows. The water triangle
         # reaches the bottom edge of the crop but must not leak into padding.
         path = self.public / "images/train/b.png"
         self.assertTrue(cv2.imwrite(str(path), np.ones((16, 16, 3), np.uint8)))
@@ -138,15 +150,15 @@ class DraftDataTest(unittest.TestCase):
         data = Crops(self.public, self.hybrid, manifest, "train", instances=True)
         _, boxes, labels, masks = data[1, 0]
         self.assertEqual(labels.tolist(), [7, WATER_ID])
-        self.assertTrue((masks[:, :96] == -1).all())
-        self.assertTrue((masks[:, 288:] == -1).all())
-        self.assertTrue((masks[:, 96:288] >= 0).all())
-        self.assertEqual((masks[1, 216, 12].item(), masks[1, 216, 180].item()), (1, 0))
+        self.assertTrue((masks[:, :128] == -1).all())
+        self.assertTrue((masks[:, 384:] == -1).all())
+        self.assertTrue((masks[:, 128:384] >= 0).all())
+        self.assertEqual((masks[1, 288, 16].item(), masks[1, 288, 240].item()), (1, 0))
         # A vertex on the bottom edge may be clipped during rasterization.
         # The target box must fit the actual foreground pixels.
         y, x = torch.where(masks[1] == 1)
         corners = torch.tensor([x.min(), y.min(), x.max() + 1, y.max() + 1])
-        cx, cy, w, h = boxes[1] * torch.tensor([192, 384, 192, 384])
+        cx, cy, w, h = boxes[1] * torch.tensor([256, 512, 256, 512])
         torch.testing.assert_close(torch.tensor([cx - w/2, cy - h/2, cx + w/2, cy + h/2]), corners.float())
         for group in ("val", "test", "field"):
             evaluation = Crops(self.public, self.hybrid, manifest, group, instances=True)

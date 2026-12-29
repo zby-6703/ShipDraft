@@ -14,7 +14,7 @@ bash scripts/run_train.sh --public ./data/public_reading_multitask_original --ou
 
 | 文件 | 来源 | 迁移方式 |
 | --- | --- | --- |
-| `rf-detr-seg-nano.pt` | [Roboflow Seg Nano COCO 权重](https://repo.roboflow.com/rfdetr/rf-detr-seg-n-ft.pth) | 使用 DINOv2-S/12、投影、四层解码器及掩码头，取首组前 60 个查询，将位置编码从 26×26 插值到 32×16。 |
+| `rf-detr-seg-nano.pt` | [Roboflow Seg Nano COCO 权重](https://repo.roboflow.com/rfdetr/rf-detr-seg-n-ft.pth) | 使用 DINOv2-S/12、投影、前两层解码器及对应掩码模块，取首组前 60 个查询，将位置编码从 26×26 插值到 43×22。可选保留全部四层。 |
 | `rtv4_hgnetv2_s_coco.pth` | [官方 Performance 表中的 S 行](https://github.com/AIMIA-PKU/RT-DETRv4#-performance) | 使用 EMA 的 HGNetv2、混合编码器、框提议、三层解码、分布式框精修和质量估计。微调阶段关闭蒸馏与去噪。 |
 | `rf-detr-nano.pth` | [Roboflow Nano COCO 权重](https://repo.roboflow.com/rfdetr/nano_coco/checkpoint_best_regular.pth) | 使用 DINOv2、投影层、两层解码器和第一个查询组的前 100 个查询，将位置编码从 24×24 插值到 32×16。 |
 
@@ -29,7 +29,17 @@ bash scripts/run_train.sh --public ./data/public_reading_multitask_original --ou
 
 ## 对照实验与测试
 
-默认只训练和验证实例分割版 Nano。传入 `--models rf_seg rf_shared rf` 可对照三种结构。其骨干、分辨率、解码层数、掩码监督等均有差异。下方的 `--models rt rf` 用于复现原来的双模型对照。传入 `--hybrid` 可在选模完成后运行测速、公开测试和自采测试。恢复实验时需保持模型列表和数据划分一致。
+默认只训练和验证两层实例分割版 Nano。传入 `--models rf_seg rf_shared rf` 可在相同的 512×256 输入尺寸下对照三种结构。其骨干步长、查询和掩码监督有差异。下方的 `--models rt rf` 用于复现原来的双模型对照。传入 `--hybrid` 可在选模完成后运行测速、公开测试和自采测试。恢复实验时需保持模型列表和数据划分一致。
+
+以下命令可在相同输入尺寸下比较两层与四层。要复现早期四层、384×192 配置，使用 `--seg-depth 4 --seg-height 384`。`--resume` 自动采用原实验的层数和尺寸，旧版 `plan.json` 缺失层数时按四层处理。显式指定与原记录不同的层数或尺寸会拒绝恢复。
+
+```bash
+for depth in 2 4; do
+  bash scripts/run_train.sh --models rf_seg --seg-depth "$depth" --seg-height 512 \
+    --epochs 120 --batch 16 --workers 4 --lr 0.0002 --seed 3408 \
+    --output "./output/seg_depth/d${depth}"
+done
+```
 
 ```bash
 conda run -n draftformer --no-capture-output python -u -m draft_bench \
@@ -44,8 +54,8 @@ conda run -n draftformer --no-capture-output python -u -m draft_bench \
 
 - 公开集使用原版检测和分割标注。完整保留原训练、验证、测试三个划分。对解码后像素完全相同的图只记录关系，跨划分重复可能抬高公开集成绩。训练和选模不读取参考读数。公开测试图按文件名和像素与混合目录匹配，仅读数评估使用混合目录的本地参考值。
 - 自采集汇集混合目录 train、val、test 中名称含 `pl_` 的图，跳过 all 镜像。逐图检查检测标注，含任一字符 5 的整张图排除。YOLO ID 0 至 8 分别为 `0 1 2 3 4 6 8 M 5`，ID 5 是字符 6。无检测标注的图仍可参与其他有标注的任务。程序核对公开和自采数据之间的像素重叠。该检查无法确认是否同船或同一视频。
-- 所有模型仅在公开训练图上微调。按相同顺序和增强种子进行等比缩放、平移、颜色等增强。输入为 RGB，RF 额外使用其预训练均值和标准差。`rf_seg` 使用 384×192 画布，其他模型使用 512×256。
-- `rf_seg` 将每个字符检测框独立填充为矩形掩码，水体多边形生成掩码及其外接框。缺水体标注时只生成字符实例。60 个查询逐层统一匹配，Focal、L1 和 GIoU 权重为 2、5、2，四层解码均增加掩码 BCE 与 Dice。以面积池化保留部分覆盖的前景像素，忽略填充区域。其余模型保留 100 个字符查询的检测损失和二值水域分割损失。
+- 所有模型仅在公开训练图上微调。按相同顺序和增强种子进行等比缩放、平移、颜色等增强。输入为 RGB，RF 额外使用其预训练均值和标准差。默认画布为高 512、宽 256。`rf_seg` 在骨干内部补齐步长 12 的图块，输出框和掩码均对应原画布。训练时实例掩码批次使用普通内存预取，避免耗尽锁页内存。
+- `rf_seg` 将每个字符检测框独立填充为矩形掩码，水体多边形生成掩码及其外接框。缺水体标注时只生成字符实例。60 个查询逐层统一匹配，Focal、L1 和 GIoU 权重为 2、5、2，每层解码均增加掩码 BCE 与 Dice。以面积池化保留部分覆盖的前景像素，忽略填充区域。其余模型保留 100 个字符查询的检测损失和二值水域分割损失。
 - AdamW 权重衰减 0.0001，骨干学习率为其余参数的 0.1 倍，首轮线性预热，余弦衰减至峰值的 0.1 倍，梯度范数上限 1。首轮、每个偶数轮和末轮运行公开验证，按字符 AP 和水域 IoU 的算术平均值选模，同分取较早一轮。所有模型选定权重后才运行测试。
 
 ## 读结果

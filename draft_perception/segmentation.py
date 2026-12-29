@@ -40,9 +40,12 @@ class InstanceMaskHead(nn.Module):
         self.query_features_proj = nn.Linear(256, 256)
         self.bias = nn.Parameter(torch.zeros(1))
 
-    def forward(self, features, states):
-        # Patch stride 12 -> mask stride 4. Intermediate masks only supervise training.
+    def forward(self, features, states, image_hw):
+        # Patch stride 12 -> mask stride 4. Crop the partial patch padding
+        # before refinement so mask cells stay aligned with the RGB canvas.
         pixels = F.interpolate(features, scale_factor=3, mode="bilinear", align_corners=False)
+        h, w = image_hw
+        pixels = pixels[..., :h // 4, :w // 4]
         masks = []
         for index, (block, queries) in enumerate(zip(self.blocks, states, strict=True)):
             pixels = block(pixels)

@@ -148,13 +148,19 @@ class NanoBackbone(nn.Module):
         super().__init__()
         self.hw = tuple(hw)
         patch = 12 if segmentation else 16
-        divisor = patch if segmentation else 2 * patch
+        # Seg Nano can pad partial patches as long as the stride-4 mask grid is exact.
+        divisor = 4 if segmentation else 2 * patch
         if len(self.hw) != 2 or any(n <= 0 or n % divisor for n in self.hw):
             raise ValueError(f"Nano expects positive image dimensions divisible by {divisor}")
-        self.encoder = WindowEncoder(tuple(n // patch for n in self.hw), patch, windowed=not segmentation)
+        self.pad_hw = tuple(-n % patch for n in self.hw)
+        grid = tuple((n + pad) // patch for n, pad in zip(self.hw, self.pad_hw))
+        self.encoder = WindowEncoder(grid, patch, windowed=not segmentation)
         self.projector = P4Projector()
 
     def forward(self, images):
         if images.shape[-2:] != self.hw:
             raise ValueError(f"Expected {self.hw}, got {tuple(images.shape[-2:])}")
+        bottom, right = self.pad_hw
+        if bottom or right:
+            images = F.pad(images, (0, right, 0, bottom))
         return self.projector(self.encoder(images))

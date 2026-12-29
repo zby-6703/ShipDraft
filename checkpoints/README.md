@@ -3,7 +3,7 @@
 Weights are excluded from Git. From the project root, pass paths to the CLI or store files here.
 
 - `draft_perception_seg.pt` is the default instance segmentation checkpoint with 60 queries for characters and water. Pass `output/draft_perception/rf_seg/best.pt` directly to inference or copy it here under this name.
-- `pretrained/rf-detr-seg-nano.pt` is the [RF-DETR-Seg Nano COCO initializer](https://repo.roboflow.com/rfdetr/rf-detr-seg-n-ft.pth) for `rf_seg`. The local model imports the backbone, four decoder layers, mask head and first 60 query embeddings.
+- `pretrained/rf-detr-seg-nano.pt` is the [RF-DETR-Seg Nano COCO initializer](https://repo.roboflow.com/rfdetr/rf-detr-seg-n-ft.pth) for `rf_seg`. The default model retains the backbone, the first two decoder layers and matching mask blocks, and the first 60 query embeddings. Use `--seg-depth 4` to train all four layers. Inference detects the depth from the checkpoint.
 - `draft_perception_shared.pt` is the earlier shared-decoder RF-DETR Nano checkpoint with a dedicated water query. To reproduce it, train with `--models rf_shared`.
 - `draft_perception.pt` and the previous Nano benchmark's `rf/best.pt` retain the original P4 water head. Inference detects the decoder variant from the checkpoint. Train with `--models rf` to reproduce that baseline.
 - `pretrained/rf-detr-nano.pth` is the [Nano COCO initializer](https://repo.roboflow.com/rfdetr/nano_coco/checkpoint_best_regular.pth) for fine-tuning. It does not contain the two trained draft-scale heads.

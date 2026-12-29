@@ -32,18 +32,20 @@ def build(args, name, *, pretrained=True):
     model, file = MODELS[name]
     weights = args.weights / file if pretrained or name == "rt" else None
     if name == "rf_seg":
-        return model(weights=weights).cuda()
+        return model(weights=weights, depth=args.seg_depth, hw=args.seg_hw).cuda()
     options = {} if name == "rt" else {"shared_decoder": name == "rf_shared"}
     return model(len(PUBLIC), weights, hw=HW, **options).cuda()
 
 
 def loader(args, manifest, group, name):
-    data = Crops(args.public, args.hybrid, manifest, group, instances=name == "rf_seg")
+    data = Crops(args.public, args.hybrid, manifest, group, instances=name == "rf_seg", instance_hw=args.seg_hw)
     train = group == "train"
+    # Prefetching batches of full-resolution instance masks can exhaust the
+    # pinned host memory available on WSL. Keep those batches in pageable RAM.
     return DataLoader(data, batch_size=args.batch, sampler=[] if train else None,
                       collate_fn=training_batch if train else eval_batch,
                       num_workers=args.workers, persistent_workers=args.workers > 0,
-                      pin_memory=True, generator=torch.Generator().manual_seed(args.seed))
+                      pin_memory=not (train and data.instances), generator=torch.Generator().manual_seed(args.seed))
 
 
 def train(args, name, manifest):
@@ -129,7 +131,8 @@ def test(args, name, manifest):
     selected = read_json(folder / "complete.json")
     if selected["epoch"] != state["epoch"] or selected["score"] != state["score"]:
         raise ValueError("Checkpoint does not match the validation selection")
-    stats = benchmark(net, Crops(args.public, args.hybrid, manifest, "val", instances=name == "rf_seg")[0][0])
+    val = Crops(args.public, args.hybrid, manifest, "val", instances=name == "rf_seg", instance_hw=args.seg_hw)
+    stats = benchmark(net, val[0][0])
     report = dict(epoch=state["epoch"], validation=selected["val"], speed=stats)
     print(name, stats, flush=True)
     for group in ("test", "field"):
@@ -145,6 +148,10 @@ def main():
     parser.add_argument("--hybrid", type=Path, help="Include the public and filtered field tests")
     parser.add_argument("--models", nargs="+", choices=MODELS, default=["rf_seg"],
                         help="rf_seg uses 60 interchangeable instance queries. Other names reproduce baselines.")
+    parser.add_argument("--seg-depth", type=int, choices=(2, 4),
+                        help="rf_seg decoder layers and mask blocks (default 2, or the saved depth on resume)")
+    parser.add_argument("--seg-height", type=int, choices=(384, 512),
+                        help="rf_seg input height, width is half the height (default 512, or saved size on resume)")
     parser.add_argument("--weights", type=Path, default=Path("checkpoints/pretrained"))
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--epochs", type=int, default=30)
@@ -156,6 +163,21 @@ def main():
     args = parser.parse_args()
     if args.epochs < 1 or args.batch < 1 or args.workers < 0 or not 0 < args.lr < 1:
         parser.error("Check epochs, batch, workers, and lr")
+    if (args.seg_depth is not None or args.seg_height is not None) and "rf_seg" not in args.models:
+        parser.error("--seg-depth and --seg-height require rf_seg")
+    args.output.mkdir(parents=True, exist_ok=True)
+    previous = None
+    if any(args.output.iterdir()):
+        if not args.resume:
+            parser.error("Use a new output directory or --resume")
+        previous = read_json(args.output / "plan.json")
+        if "rf_seg" in previous:
+            # Runs before depth was configurable always used four layers.
+            previous["rf_seg"].setdefault("depth", 4)
+    saved = (previous or {}).get("rf_seg", {})
+    args.seg_depth = args.seg_depth or saved.get("depth", 2)
+    height = args.seg_height or saved.get("hw", INSTANCE_HW)[0]
+    args.seg_hw = (height, height // 2)
     configure(args.seed)
     manifest = scan(args.public, args.hybrid)
     print("Images", {k: len(rows) for k, rows in manifest["splits"].items()},
@@ -166,15 +188,11 @@ def main():
                 versions={k: version(k) for k in ("torch", "torchvision", "pycocotools")},
                 weights={file: sha256(args.weights / file) for file in files})
     if "rf_seg" in args.models:
-        plan["rf_seg"] = dict(hw=list(INSTANCE_HW), classes=list(INSTANCE_NAMES),
-                              queries=INSTANCE_QUERIES, character_masks="filled_boxes")
+        plan["rf_seg"] = dict(hw=list(args.seg_hw), classes=list(INSTANCE_NAMES),
+                              depth=args.seg_depth, queries=INSTANCE_QUERIES, character_masks="filled_boxes")
         if len(args.models) == 1:
-            plan.update(hw=list(INSTANCE_HW), classes=list(INSTANCE_NAMES))
-    args.output.mkdir(parents=True, exist_ok=True)
-    if any(args.output.iterdir()):
-        if not args.resume:
-            parser.error("Use a new output directory or --resume")
-        previous = read_json(args.output / "plan.json")
+            plan.update(hw=list(args.seg_hw), classes=list(INSTANCE_NAMES))
+    if previous is not None:
         previous["versions"].pop("rfdetr", None)  # Metadata recorded by the original comparison.
         if "models" not in previous:
             # Before rf_shared, each initialization file uniquely identified one model.
