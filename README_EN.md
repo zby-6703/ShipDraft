@@ -7,7 +7,7 @@ An end-to-end implementation for ship draft-depth estimation. The project combin
 ## Pipeline
 
 1. **Region localization** (`shipdetr/`): ShipDETR or Faster R-CNN detects the `waterlineArea` region.
-2. **Multi-task parsing** (`draft_perception/`) uses RF-DETR Nano to detect characters and segment water.
+2. **Multi-task parsing** (`draft_perception/`) uses a shared RF-DETR Nano decoder to detect characters and segment water.
 3. **Depth estimation and evaluation** (`utils/`): geometric/structural priors convert predictions into draft depth and evaluation metrics.
 
 ## Repository layout
@@ -38,7 +38,7 @@ For training and localization, match PyTorch, torchvision, CUDA and Detectron2 v
 
 ## Data and checkpoints
 
-Keep datasets and weights local. Pass a trained `rf/best.pt` directly to inference or store it as `checkpoints/draft_perception.pt`. See [checkpoint instructions](checkpoints/README.md) and the [dataset layout](data/README.md).
+Keep datasets and weights local. Pass a trained `rf_shared/best.pt` directly to inference or store it as `checkpoints/draft_perception_shared.pt`. See [checkpoint instructions](checkpoints/README.md) and the [dataset layout](data/README.md).
 
 ## Quick start
 
@@ -48,7 +48,7 @@ Keep datasets and weights local. Pass a trained `rf/best.pt` directly to inferen
 bash scripts/run_train.sh
 
 conda run -n draftformer python -m draft_perception.predict \
-  --weights ./output/draft_perception/rf/best.pt \
+  --weights ./output/draft_perception/rf_shared/best.pt \
   --input ./data/public_reading_multitask_original/images/test \
   --output-dir ./output/perception_predictions
 ```
@@ -73,7 +73,7 @@ The default predictor uses Nano weights. To reproduce the original DraftFormer p
 ```bash
 conda run -n draftformer python demo/demo.py \
   --stage1-weights ./checkpoints/faster-rcnn.pth \
-  --stage2-weights ./checkpoints/draft_perception.pt \
+  --stage2-weights ./checkpoints/draft_perception_shared.pt \
   --input ./demo \
   --stage1-output ./output/demo_result1 \
   --stage2-output ./output/demo_result2 \

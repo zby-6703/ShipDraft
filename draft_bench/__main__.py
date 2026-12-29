@@ -18,14 +18,20 @@ from .evaluate import benchmark, eval_batch, evaluate
 from .losses import detection_loss, water_loss
 from .rt import RTMultiTask
 
-MODELS = {"rt": (RTMultiTask, "rtv4_hgnetv2_s_coco.pth"), "rf": (RFMultiTask, "rf-detr-nano.pth")}
+RF_COCO = "rf-detr-nano.pth"
+MODELS = {
+    "rf_shared": (RFMultiTask, RF_COCO),
+    "rf": (RFMultiTask, RF_COCO),
+    "rt": (RTMultiTask, "rtv4_hgnetv2_s_coco.pth"),
+}
 
 
 def build(args, name, *, pretrained=True):
     configure(args.seed, threads=3)
     model, file = MODELS[name]
     weights = args.weights / file if pretrained or name == "rt" else None
-    return model(len(PUBLIC), weights, hw=HW).cuda()
+    options = {} if name == "rt" else {"shared_decoder": name == "rf_shared"}
+    return model(len(PUBLIC), weights, hw=HW, **options).cuda()
 
 
 def loader(args, manifest, group):
@@ -46,7 +52,7 @@ def train(args, name, manifest):
     train_data = loader(args, manifest, "train")
     val_data = loader(args, manifest, "val")
     # The P4 projector uses the head learning rate, as in the original Nano run.
-    backbone = set((net.backbone.encoder if name == "rf" else net.backbone).parameters())
+    backbone = set((net.backbone if name == "rt" else net.backbone.encoder).parameters())
     groups = [dict(params=[p for p in net.parameters() if (p in backbone) == is_backbone])
               for is_backbone in (True, False)]
     optimizer = torch.optim.AdamW(groups, lr=args.lr, weight_decay=1e-4, fused=True)
@@ -127,7 +133,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--public", type=Path, required=True)
     parser.add_argument("--hybrid", type=Path, help="Include the public and filtered field tests")
-    parser.add_argument("--models", nargs="+", choices=MODELS, default=["rf"])
+    parser.add_argument("--models", nargs="+", choices=MODELS, default=["rf_shared"],
+                        help="Use rf_shared (default) for shared decoding or rf for the original Nano water head.")
     parser.add_argument("--weights", type=Path, default=Path("checkpoints/pretrained"))
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--epochs", type=int, default=30)
@@ -143,16 +150,21 @@ def main():
     manifest = scan(args.public, args.hybrid)
     print("Images", {k: len(rows) for k, rows in manifest["splits"].items()},
           "excluded", len(manifest["excluded"]), "public duplicates retained", len(manifest["duplicates"]))
-    plan = dict(epochs=args.epochs, batch=args.batch, lr=args.lr, seed=args.seed,
+    files = dict.fromkeys(MODELS[k][1] for k in args.models)
+    plan = dict(models=args.models, epochs=args.epochs, batch=args.batch, lr=args.lr, seed=args.seed,
                 hw=list(HW), classes=list(PUBLIC), gpu=torch.cuda.get_device_name(),
                 versions={k: version(k) for k in ("torch", "torchvision", "pycocotools")},
-                weights={MODELS[k][1]: sha256(args.weights/MODELS[k][1]) for k in args.models})
+                weights={file: sha256(args.weights / file) for file in files})
     args.output.mkdir(parents=True, exist_ok=True)
     if any(args.output.iterdir()):
         if not args.resume:
             parser.error("Use a new output directory or --resume")
         previous = read_json(args.output / "plan.json")
         previous["versions"].pop("rfdetr", None)  # Metadata recorded by the original comparison.
+        if "models" not in previous:
+            # Before rf_shared, each initialization file uniquely identified one model.
+            legacy = {MODELS[k][1]: k for k in ("rt", "rf")}
+            previous["models"] = [legacy.get(file) for file in previous["weights"]]
         if previous != plan or read_json(args.output / "manifest.json") != manifest:
             parser.error("Data or run settings changed. Use a new output directory.")
     else:

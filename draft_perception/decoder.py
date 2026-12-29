@@ -1,4 +1,4 @@
-"""Single-level, single-group RF-DETR Nano decoder for draft-scale characters.
+"""RF-DETR Nano decoder shared by draft-scale characters and water.
 
 Adapted from Roboflow RF-DETR 1.14.2 (lwdetr, transformer, _transformer_ops
 and deformable attention), Apache-2.0. Copyright (c) 2025 Roboflow.
@@ -116,10 +116,10 @@ class DecoderLayer(nn.Module):
         return self.norm3(query + self.linear2(F.relu(self.linear1(query))))
 
 
-class CharacterDetector(nn.Module):
-    """Predict normalized cx, cy, w, h and character logits from a 256-channel P4 map."""
+class NanoDecoder(nn.Module):
+    """Decode character proposals together with an optional full-image water query."""
 
-    def __init__(self, num_classes, queries=100):
+    def __init__(self, num_classes, queries=100, *, shared_decoder=True):
         super().__init__()
         layer = DecoderLayer()
         self.layers = nn.ModuleList([layer, copy.deepcopy(layer)])
@@ -146,6 +146,9 @@ class CharacterDetector(nn.Module):
         self.refpoint_embed = nn.Embedding(queries, 4)
         self.query_feat = nn.Embedding(queries, 256)
         nn.init.zeros_(self.refpoint_embed.weight)
+        self.water_query = nn.Embedding(1, 256) if shared_decoder else None
+        # The water region can span the entire crop, independently of character proposals.
+        self.register_buffer("water_reference", torch.tensor([.5, .5, 1., 1.]), persistent=False)
 
     def _proposals(self, memory, hw):
         # Keep the divisor on-device. CUDA scalar division can multiply by a
@@ -181,13 +184,21 @@ class CharacterDetector(nn.Module):
 
         # Nano uses the same initial references in both decoder layers.
         query = self.query_feat.weight.expand(batch, -1, -1).contiguous()
-        position = self.ref_point_head(_position(boxes))
+        references = boxes
+        if self.water_query is not None:
+            query = torch.cat((query, self.water_query.weight.expand(batch, -1, -1)), dim=1)
+            references = torch.cat((boxes, self.water_reference.expand(batch, 1, 4)), dim=1)
+        position = self.ref_point_head(_position(references))
         states = []
         for layer in self.layers:
-            query = layer(query, position, boxes, memory, hw)
+            query = layer(query, position, references, memory, hw)
             states.append(self.norm(query))
-        hidden = torch.stack(states)
+
+        # Only character queries enter the class and box heads, including for auxiliary losses.
+        water = states[-1][:, -1:] if self.water_query is not None else None
+        hidden = torch.stack([state[:, :boxes.shape[1]] for state in states])
         predictions = _refine(boxes, self.bbox_embed(hidden))
         logits = self.class_embed(hidden)
         first = dict(pred_logits=logits[0], pred_boxes=predictions[0])
-        return dict(pred_logits=logits[1], pred_boxes=predictions[1], aux_outputs=[first, encoder])
+        characters = dict(pred_logits=logits[1], pred_boxes=predictions[1], aux_outputs=[first, encoder])
+        return characters, water

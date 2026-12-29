@@ -84,10 +84,21 @@ class TrainingTest(unittest.TestCase):
             checkpoint = Path(tmp) / "task.pt"
             torch.save(dict(model=model.state_dict(), hw=model.hw, classes=PUBLIC), checkpoint)
             restored = RFMultiTask.from_checkpoint(checkpoint).eval()
+            self.assertTrue(restored.shared_decoder)
             torch.testing.assert_close(restored(image), model(image), atol=0, rtol=0)
             torch.save(dict(model=model.state_dict(), hw=model.hw, classes=PUBLIC[::-1]), checkpoint)
             with self.assertRaisesRegex(ValueError, "character order"):
                 RFMultiTask.from_checkpoint(checkpoint)
+
+    def test_restore_previous_nano_keeps_dense_water_head(self):
+        model = RFMultiTask(hw=(128, 64), queries=16, shared_decoder=False).eval()
+        image = torch.rand(1, 3, *model.hw)
+        with tempfile.TemporaryDirectory() as tmp, torch.inference_mode():
+            checkpoint = Path(tmp) / "dense.pt"
+            torch.save(dict(model=model.state_dict(), hw=model.hw), checkpoint)
+            restored = RFMultiTask.from_checkpoint(checkpoint).eval()
+            self.assertFalse(restored.shared_decoder)
+            torch.testing.assert_close(restored(image), model(image), atol=0, rtol=0)
 
     def test_legacy_task_key_mapping(self):
         original = {
@@ -113,6 +124,7 @@ class TrainingTest(unittest.TestCase):
         net = RFMultiTask(weights=WEIGHTS, hw=(128, 64), queries=16)
         self.assertEqual(net.backbone.encoder.embeddings.position_embeddings.shape, (1, 33, 384))
         self.assertEqual(net.detector.query_feat.weight.shape, (16, 256))
+        self.assertEqual(net.detector.water_query.weight.shape, (1, 256))
         for classifier in (net.detector.class_embed, net.detector.enc_class):
             torch.testing.assert_close(classifier.bias.sigmoid(), torch.full((len(PUBLIC),), .01))
 

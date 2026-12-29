@@ -85,6 +85,6 @@ def load_coco(model, path):
         if key in ("refpoint_embed.weight", "query_feat.weight"):
             tensor = tensor[:model.queries]
         state[_nano_key(key)] = tensor
-    fresh = ("water.", "detector.class_embed.", "detector.enc_class.")
+    fresh = ("water.", "detector.water_query.", "detector.class_embed.", "detector.enc_class.")
     state.update({k: v for k, v in model.state_dict().items() if k in ("mean", "std") or k.startswith(fresh)})
     model.load_state_dict(state)

@@ -19,8 +19,10 @@ denoising during fine-tuning. See the [Apache 2.0 license](licenses/RT-DETRv4.tx
 Nano backbone, projector, LW-DETR detector, transformer and deformable
 attention in [RF-DETR](https://github.com/roboflow/rf-detr) 1.14.2.
 The local PyTorch implementation uses one P4 scale and one query group.
-The character detector and this project's water segmentation head share
-the same features. `draft_perception/weights.py` imports the Nano weights
+This project adds a learned water query to the character queries in the
+two decoder layers and uses it to predict a dense water mask. The original
+P4 water head remains available for comparison.
+`draft_perception/weights.py` imports the Nano weights
 from a local checkpoint. No RF-DETR installation is required.
 See the [Apache 2.0 license](licenses/RF-DETR.txt).
 

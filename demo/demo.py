@@ -3,7 +3,7 @@
 """
 RF-DETR Nano ship draft demo pipeline.
 conda run -n draftformer python demo/demo.py --stage1-weights ./checkpoints/faster-rcnn.pth \
-	  --stage2-weights ./checkpoints/draft_perception.pt \
+	  --stage2-weights ./checkpoints/draft_perception_shared.pt \
 	  --input ./demo --stage1-output ./output/demo_result1 \
 		--stage2-output output/demo_result2 --stage3-output output/demo_result3 \
 		--demo-vis-dir output/demo_visualizations --score-thresh 0.3 --device cuda
