@@ -7,7 +7,7 @@ An end-to-end implementation for ship draft-depth estimation. The project combin
 ## Pipeline
 
 1. **Region localization** (`shipdetr/`): ShipDETR or Faster R-CNN detects the `waterlineArea` region.
-2. **Multi-task parsing** (`draft_perception/`) uses RF-DETR-Seg Nano with 60 interchangeable queries to segment character and water instances.
+2. **Multi-task parsing** (`draft_perception/`) uses RF-DETR-Seg Nano with two shared decoder layers and 60 interchangeable queries to segment character and water instances. Training and inference use 512×256 inputs (height × width).
 3. **Depth estimation and evaluation** (`utils/`): geometric/structural priors convert predictions into draft depth and evaluation metrics.
 
 ## Repository layout
@@ -38,7 +38,7 @@ For training and localization, match PyTorch, torchvision, CUDA and Detectron2 v
 
 ## Data and checkpoints
 
-Keep datasets and weights local. Pass a trained `rf_seg/best.pt` directly to inference or store it as `checkpoints/draft_perception_seg.pt`. See [checkpoint instructions](checkpoints/README.md) and the [dataset layout](data/README.md).
+Keep datasets and weights local. Crop inference and the demo both default to `checkpoints/draft_perception_seg.pt`. Store a trained `rf_seg/best.pt` there or specify a different checkpoint with `--weights` for crops and `--stage2-weights` for the demo. See [checkpoint instructions](checkpoints/README.md) and the [dataset layout](data/README.md).
 
 ## Quick start
 
@@ -73,7 +73,6 @@ The default predictor uses Nano weights. To reproduce the original DraftFormer p
 ```bash
 conda run -n draftformer python demo/demo.py \
   --stage1-weights ./checkpoints/faster-rcnn.pth \
-  --stage2-weights ./checkpoints/draft_perception_seg.pt \
   --input ./demo \
   --stage1-output ./output/demo_result1 \
   --stage2-output ./output/demo_result2 \

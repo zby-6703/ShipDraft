@@ -9,11 +9,12 @@ import cv2
 import numpy as np
 import torch
 
-from . import CLASS_NAMES, INSTANCE_NAMES, WATER_ID, RFDETRSegNano
+from . import CLASS_NAMES, INSTANCE_DEPTH, INSTANCE_HW, INSTANCE_NAMES, WATER_ID, RFDETRSegNano
 from .geometry import Instances, preprocess_image, restore, restore_instances
 
 
 IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff"}
+DEFAULT_WEIGHTS = Path(__file__).resolve().parents[1] / "checkpoints" / "draft_perception_seg.pt"
 
 
 def collect_images(path: Path) -> list[Path]:
@@ -32,11 +33,16 @@ class Prediction:
 
 
 class Predictor:
-    def __init__(self, weights, device, score_thresh=0.3):
+    def __init__(self, weights=None, device="cpu", score_thresh=0.3):
         if not 0 <= score_thresh <= 1:
             raise ValueError("Expected a score threshold in [0, 1]")
         self.device = torch.device(device)
-        self.model = RFDETRSegNano.from_checkpoint(weights).to(self.device).eval()
+        model = RFDETRSegNano.from_checkpoint(DEFAULT_WEIGHTS if weights is None else weights)
+        if weights is None and (not isinstance(model, RFDETRSegNano) or model.hw != INSTANCE_HW
+                                or len(model.detector.layers) != INSTANCE_DEPTH):
+            raise ValueError(f"{DEFAULT_WEIGHTS} must contain the {INSTANCE_DEPTH}-layer Seg Nano at "
+                             f"{INSTANCE_HW}. Pass other checkpoints explicitly to reproduce earlier runs.")
+        self.model = model.to(self.device).eval()
         self.score_thresh = score_thresh
 
     @torch.inference_mode()
@@ -149,7 +155,7 @@ def save_prediction(path: Path, result: Prediction, output_dir: Path) -> tuple[P
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--weights", type=Path, required=True)
+    parser.add_argument("--weights", type=Path, help="Override the default checkpoints/draft_perception_seg.pt")
     parser.add_argument("--input", type=Path, required=True, help="Waterline crop or directory of crops")
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--device", choices=("cpu", "cuda"), default="cuda" if torch.cuda.is_available() else "cpu")

@@ -11,7 +11,7 @@ from torch.utils.data import DataLoader
 
 from archive.comparison.data import order_for
 from archive.shipdraft.runtime import configure, read_json, save_checkpoint, sha256, write_json
-from draft_perception import INSTANCE_HW, INSTANCE_NAMES, INSTANCE_QUERIES, RFDETRSegNano, RFMultiTask
+from draft_perception import INSTANCE_DEPTH, INSTANCE_HW, INSTANCE_NAMES, INSTANCE_QUERIES, RFDETRSegNano, RFMultiTask
 
 from .data import HW, PUBLIC, Crops, scan, training_batch
 from .evaluate import benchmark, eval_batch, evaluate
@@ -175,9 +175,10 @@ def main():
             # Runs before depth was configurable always used four layers.
             previous["rf_seg"].setdefault("depth", 4)
     saved = (previous or {}).get("rf_seg", {})
-    args.seg_depth = args.seg_depth or saved.get("depth", 2)
-    height = args.seg_height or saved.get("hw", INSTANCE_HW)[0]
-    args.seg_hw = (height, height // 2)
+    args.seg_depth = args.seg_depth or saved.get("depth", INSTANCE_DEPTH)
+    args.seg_hw = tuple(saved.get("hw", INSTANCE_HW))
+    if args.seg_height is not None:
+        args.seg_hw = (args.seg_height, args.seg_height // 2)
     configure(args.seed)
     manifest = scan(args.public, args.hybrid)
     print("Images", {k: len(rows) for k, rows in manifest["splits"].items()},

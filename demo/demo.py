@@ -3,7 +3,6 @@
 """
 RF-DETR-Seg Nano ship draft demo pipeline.
 conda run -n draftformer python demo/demo.py --stage1-weights ./checkpoints/faster-rcnn.pth \
-	  --stage2-weights ./checkpoints/draft_perception_seg.pt \
 	  --input ./demo --stage1-output ./output/demo_result1 \
 		--stage2-output output/demo_result2 --stage3-output output/demo_result3 \
 		--demo-vis-dir output/demo_visualizations --score-thresh 0.3 --device cuda
@@ -369,7 +368,7 @@ def legacy_predictor(config_file: str, weights: str, device: str):
 def run_stage2(
 	roi_records: List[RoiSample],
 	config_file: Optional[str],
-	weights: str,
+	weights: Optional[str],
 	output_dir: Path,
 	vis_dir: Path,
 	device: str,
@@ -488,7 +487,7 @@ def parse_args() -> argparse.Namespace:
 		"--stage2-config",
 		help="Select the legacy DraftFormer predictor using this configuration",
 	)
-	parser.add_argument("--stage2-weights", required=True, help="Stage2 RF-DETR-Seg Nano checkpoint or legacy weights with --stage2-config")
+	parser.add_argument("--stage2-weights", help="Override the default checkpoints/draft_perception_seg.pt")
 	parser.add_argument("--input", default="./demo", help="Input image or directory")
 	parser.add_argument("--stage1-output", default="./output/demo_result1", help="Stage1 ROI output directory")
 	parser.add_argument("--stage2-output", default="./output/demo_result2", help="Stage2 output directory")
@@ -497,7 +496,10 @@ def parse_args() -> argparse.Namespace:
 	parser.add_argument("--score-thresh", type=float, default=0.3, help="Stage1 score threshold for waterlineArea")
 	parser.add_argument("--device", default="cuda", choices=["cuda", "cpu"], help="Inference device")
 	parser.add_argument("--stage3-vis-scale", type=float, default=2.0, help="Stage3 visualization scale for high-resolution rendering")
-	return parser.parse_args()
+	args = parser.parse_args()
+	if args.stage2_config is not None and args.stage2_weights is None:
+		parser.error("--stage2-config requires the matching legacy --stage2-weights")
+	return args
 
 
 def main() -> None:

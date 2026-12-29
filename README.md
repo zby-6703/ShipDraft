@@ -7,7 +7,7 @@
 ## 项目流程
 
 1. **区域定位**（`shipdetr/`）：使用 ShipDETR 或 Faster R-CNN 定位 `waterlineArea` 区域。
-2. **多任务解析**（`draft_perception/`）使用 RF-DETR-Seg Nano 的 60 个查询统一分割刻度字符和水体。
+2. **多任务解析**（`draft_perception/`）使用两层共享解码器的 RF-DETR-Seg Nano，60 个查询统一分割刻度字符和水体。训练和推理均使用 512×256（高×宽）输入。
 3. **深度估计与评估**（`utils/`）：根据检测、分割结果和结构先验估计吃水深度，并计算检测、分割和深度指标。
 
 ## 仓库结构
@@ -38,7 +38,7 @@ conda run -n draftformer python -m pip install -r draft_perception/requirements.
 
 ## 数据与权重
 
-数据和模型权重仅在本地保存。将训练生成的 `rf_seg/best.pt` 直接传入推理命令，或按[权重说明](checkpoints/README.md)放置为 `checkpoints/draft_perception_seg.pt`。数据布局见 [data/README.md](data/README.md)。
+数据和模型权重仅在本地保存。裁图推理与三阶段 Demo 默认共用 `checkpoints/draft_perception_seg.pt`。可将训练生成的 `rf_seg/best.pt` 放到该位置，或通过 `--weights` 和 Demo 的 `--stage2-weights` 分别指定其他权重。详见[权重说明](checkpoints/README.md)与[数据布局](data/README.md)。
 
 ## 快速使用
 
@@ -73,7 +73,6 @@ conda run -n draftformer python -m scripts.predict_shipdetr \
 ```bash
 conda run -n draftformer python demo/demo.py \
   --stage1-weights ./checkpoints/faster-rcnn.pth \
-  --stage2-weights ./checkpoints/draft_perception_seg.pt \
   --input ./demo \
   --stage1-output ./output/demo_result1 \
   --stage2-output ./output/demo_result2 \

@@ -41,11 +41,10 @@ bash scripts/run_train.sh --epochs 120 --batch 16
 
 ## 推理与读数接口
 
-默认最佳权重为 `output/draft_perception/rf_seg/best.pt`，可直接传给裁图预测或三阶段 Demo 的 `--stage2-weights`。以下示例将该文件保存在 `checkpoints/draft_perception_seg.pt` 后使用。
+裁图预测和三阶段 Demo 共用 `checkpoints/draft_perception_seg.pt`，默认只接受两层、512×256 的实例分割权重。训练会将最佳权重保存到 `output/draft_perception/rf_seg/best.pt`，不会自动覆盖默认文件。要测试其他权重或复现旧配置，裁图预测使用 `--weights`，Demo 使用 `--stage2-weights`。
 
 ```bash
 conda run -n draftformer python -m draft_perception.predict \
-  --weights ./checkpoints/draft_perception_seg.pt \
   --input ./data/public_reading_multitask_original/images/val \
   --output-dir ./output/perception_predictions --score-thresh 0.3
 ```
@@ -65,7 +64,7 @@ LabelMe JSON 用 `group_id` 关联同一查询的字符框和掩码轮廓。水�
 from pathlib import Path
 from draft_perception.predict import Predictor
 
-predict = Predictor("checkpoints/draft_perception_seg.pt", device="cpu")
+predict = Predictor(device="cpu")
 result = predict(Path("crop.jpg"))
 objects = result.instances
 names = result.names        # 送入读数器的字符名称

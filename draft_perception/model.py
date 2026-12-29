@@ -15,6 +15,7 @@ IMAGE_HW = (512, 256)
 INSTANCE_NAMES = CLASS_NAMES + ("water",)
 WATER_ID = INSTANCE_NAMES.index("water")
 INSTANCE_HW = IMAGE_HW
+INSTANCE_DEPTH = 2
 INSTANCE_QUERIES = 60
 
 
@@ -66,7 +67,7 @@ class _Nano(nn.Module):
 class RFDETRSegNano(_Nano):
     """Sixty interchangeable queries, each predicting a class, box and instance mask."""
 
-    def __init__(self, weights: str | Path | None = None, *, hw=INSTANCE_HW, depth=2):
+    def __init__(self, weights: str | Path | None = None, *, hw=INSTANCE_HW, depth=INSTANCE_DEPTH):
         if depth not in (2, 4):
             raise ValueError("Seg Nano decoder depth must be 2 or 4")
         super().__init__(hw, INSTANCE_QUERIES)

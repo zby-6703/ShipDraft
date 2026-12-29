@@ -71,6 +71,32 @@ class PredictTest(unittest.TestCase):
         with patch.object(sys, "argv", args):
             predict.main()
 
+    def test_crop_and_demo_default_to_same_two_layer_checkpoint(self):
+        self.load.return_value = predict.RFDETRSegNano()
+        args = ["predict", "--input", str(self.path), "--output-dir", str(self.output), "--device", "cpu"]
+        with patch.object(sys, "argv", args):
+            predict.main()
+        self.load.assert_called_once_with(predict.DEFAULT_WEIGHTS)
+        self.assertEqual(self.load.return_value.hw, (512, 256))
+        self.assertEqual(len(self.load.return_value.detector.layers), 2)
+        self.load.reset_mock()
+        with patch.object(sys, "argv", ["demo", "--stage1-weights", "roi.pt"]):
+            args = demo.parse_args()
+        records = [demo.RoiSample("sample", "source.jpg", self.path, [0, 0, 16, 16], .9)]
+        demo.run_stage2(records, args.stage2_config, args.stage2_weights, self.output, self.root / "vis", "cpu")
+        self.load.assert_called_once_with(predict.DEFAULT_WEIGHTS)
+
+    def test_earlier_models_require_explicit_weights(self):
+        for depth, hw in ((4, (512, 256)), (2, (384, 192))):
+            with self.subTest(depth=depth, hw=hw):
+                self.load.return_value = predict.RFDETRSegNano(depth=depth, hw=hw)
+                with self.assertRaisesRegex(ValueError, "2-layer"):
+                    predict.Predictor()
+                self.assertIs(predict.Predictor("earlier.pt").model, self.load.return_value)
+        args = ["demo", "--stage1-weights", "roi.pt", "--stage2-config", "old.yaml"]
+        with patch.object(sys, "argv", args), patch("sys.stderr"), self.assertRaises(SystemExit):
+            demo.parse_args()
+
     def test_directory_predictions_restore_pixels_and_confidence(self):
         self.assertTrue(cv2.imwrite(str(self.root / "other.JPG"), self.image))
         self.cli(self.root)
