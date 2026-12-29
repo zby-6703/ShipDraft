@@ -1,6 +1,6 @@
 # configs 目录说明
 
-本目录用于存放主项目全部模型配置文件（YAML），包括 DraftFormer 与 ShipDETR/Faster R-CNN。
+本目录存放原版 DraftFormer 和区域定位模型 ShipDETR/Faster R-CNN 的 YAML 配置。当前默认的 [RF-DETR Nano 双任务模型](../draft_perception/README.md)通过 Python 接口和命令行参数配置，无需 YAML。
 
 ## 当前主要配置
 

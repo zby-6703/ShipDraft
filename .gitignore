@@ -27,6 +27,7 @@ wheels/
 
 # pytorch/python/numpy formats
 /checkpoints/pretrained/
+/checkpoints/*.pt
 *.pth
 *.pkl
 *.npy

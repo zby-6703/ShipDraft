@@ -4,13 +4,13 @@
 
 ## 准备
 
-在仓库根目录使用支持 BF16 的 CUDA 设备和项目的 `draftformer` 环境。额外安装 RF-DETR 核心包即可。代码依赖该版本的模型构造接口。
+在仓库根目录使用支持 BF16 的 CUDA 设备和项目的 `draftformer` 环境。默认训练 [RF-DETR Nano 双任务模型](../draft_perception/README.md)。其网络和权重加载均由本项目实现，无需安装 RF-DETR 包或检出原仓库。
 
 ```bash
-conda run -n draftformer python -m pip install rfdetr==1.14.2
+bash scripts/run_train.sh --public ./data/public_reading_multitask_original --output ./output/draft_perception
 ```
 
-将通用 COCO 权重放在 `checkpoints/pretrained/`，按下表命名。训练会记录两个文件的 SHA-256。
+训练前将所选模型的 COCO 权重放在 `checkpoints/pretrained/`，按下表命名。训练会记录所用文件的 SHA-256。
 
 | 文件 | 来源 | 迁移方式 |
 | --- | --- | --- |
@@ -19,10 +19,13 @@ conda run -n draftformer python -m pip install rfdetr==1.14.2
 
 两者都重新初始化字符分类层。在 RT 的 P3 和 RF 的 P4 上接相同的轻量水域头，分别使用各自最高分辨率的编码特征。两者的通用预训练过程、特征步长和解码器深度不同。对比结果对应这两种具体适配和共同微调预算。
 
-## 运行
+## 对照实验与测试
+
+默认只训练和验证 Nano。传入 `--models rt rf` 可复现双模型对照。传入 `--hybrid` 可在选模完成后运行测速、公开测试和自采测试。恢复实验时需保持模型列表和数据划分一致。
 
 ```bash
 conda run -n draftformer --no-capture-output python -u -m draft_bench \
+  --models rt rf \
   --public ./data/public_reading_multitask_original \
   --hybrid ./data/hybrid_reading \
   --output ./output/det_public/s3408_e30 \
@@ -38,7 +41,7 @@ conda run -n draftformer --no-capture-output python -u -m draft_bench \
 
 ## 读结果
 
-`plan.json` 和 `manifest.json` 保存参数、数据清单、重复与排除记录。模型目录下有 `history.json`、`best.pt`、`last.pt` 和 `complete.json`。汇总见 `summary.json`。每个模型的 `test/` 与 `field/` 分别保存公开、自采指标、逐图读数和原尺寸预测缓存，可用于后续固定视觉输出比较估计器。
+`plan.json` 和 `manifest.json` 保存参数、数据清单、重复与排除记录。模型目录下有 `history.json`、`best.pt`、`last.pt` 和 `complete.json`。启用测试时，汇总见 `summary.json`。每个模型的 `test/` 与 `field/` 分别保存公开、自采指标、逐图读数和原尺寸预测缓存，可用于后续固定视觉输出比较估计器。
 
 - 原图尺度按查询取最高分字符。裁到图像边界并过滤零面积框。COCO AP 取 IoU 0.50 至 0.95、步长 0.05，不预设置信度门槛。AP50 只用 IoU 0.50。微平均精确率和召回率使用置信度 ≥ 0.3、IoU ≥ 0.5。无字符标注的图跳过检测计分。
 - 水域按原图插值后概率大于 0.5 二值化，按有标注图的总像素汇总前景 IoU 和 Dice。水线上缘距离只在两掩码都有水的共同列上计算，先图内再图间平均，另报共同列覆盖率。

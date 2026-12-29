@@ -7,58 +7,56 @@ An end-to-end implementation for ship draft-depth estimation. The project combin
 ## Pipeline
 
 1. **Region localization** (`shipdetr/`): ShipDETR or Faster R-CNN detects the `waterlineArea` region.
-2. **Multi-task parsing** (`DraftFormer/`): DraftFormer performs scale-character detection and water semantic segmentation jointly.
+2. **Multi-task parsing** (`draft_perception/`) uses RF-DETR Nano to detect characters and segment water.
 3. **Depth estimation and evaluation** (`utils/`): geometric/structural priors convert predictions into draft depth and evaluation metrics.
 
 ## Repository layout
 
 ```text
 DraftFormer/
-├── DraftFormer/       # Multi-task model, training, and inference
+├── draft_perception/  # Standalone RF-DETR Nano perception and inference
+├── draft_bench/       # Training, validation and cross-dataset evaluation
+├── DraftFormer/       # Original model for reproducing earlier work
 ├── shipdetr/          # Region localization models
 ├── utils/             # Depth algorithms and evaluation metrics
 ├── configs/           # YAML configurations
 ├── scripts/           # Training, inference, and evaluation scripts
 ├── demo/              # Three-stage demo and visualizations
-├── checkpoints/       # Released model weights (Git LFS)
+├── checkpoints/       # Local model weights
 └── data/              # Local data directory (not public)
 ```
 
 ## Installation
 
-Run commands from the repository root. Install a CUDA-compatible PyTorch/torchvision pair first, then Detectron2, and finally the remaining dependencies:
+The [default perception model](draft_perception/README.md) uses PyTorch. Crop inference adds NumPy and OpenCV. No RF-DETR checkout or package is required. The region locator in the full demo still needs Detectron2. Run commands from the repository root.
 
 ```bash
-pip install -r requirements.txt
-export PYTHONPATH=.
+conda run -n draftformer python -m pip install -r draft_perception/requirements.txt
 ```
 
-PyTorch, CUDA, and Detectron2 versions must be compatible. A dedicated conda or virtual environment is recommended.
+For training and localization, match PyTorch, torchvision, CUDA and Detectron2 versions. See `requirements.txt` for the rest of the project.
 
 ## Data and checkpoints
 
-- `data/` contains documentation only. The dataset is **not currently released**. Put an authorized local copy under `data/` and pass its path through the command line or YAML configuration.
-- Checkpoint binaries are not committed with the source code. Download `draftformer.pth` and `faster-rcnn.pth` from [GitHub Releases](https://github.com/zby-6703/ShipDraft/releases), then place them in the local `checkpoints/` directory. See `checkpoints/README.md` for details.
-
-- Examples use repository-relative paths and assume the current working directory is the repository root. Do not commit personal absolute paths.
+Keep datasets and weights local. Pass a trained `rf/best.pt` directly to inference or store it as `checkpoints/draft_perception.pt`. See [checkpoint instructions](checkpoints/README.md) and the [dataset layout](data/README.md).
 
 ## Quick start
 
-### DraftFormer inference
+### Training and crop inference
 
 ```bash
-python scripts/predict_draftformer.py \
-  --config ./configs/DraftFormer_HybridBackbone_HybridEncoderPixelDecoder_Dual-QuerySharedDecoder.yaml \
-  --weights ./checkpoints/draftformer.pth \
-  --input ./data/hybrid_reading/images/test \
-  --output-dir ./output/draftformer_predictions \
-  --save-vis --save-json
+bash scripts/run_train.sh
+
+conda run -n draftformer python -m draft_perception.predict \
+  --weights ./output/draft_perception/rf/best.pt \
+  --input ./data/public_reading_multitask_original/images/test \
+  --output-dir ./output/perception_predictions
 ```
 
 ### Faster R-CNN region localization
 
 ```bash
-python scripts/predict_shipdetr.py \
+conda run -n draftformer python -m scripts.predict_shipdetr \
   --config-file ./configs/faster_rcnn_ship_component.yaml \
   --weights ./checkpoints/faster-rcnn.pth \
   --input ./demo \
@@ -70,15 +68,17 @@ For ShipDETR, provide a checkpoint compatible with `configs/shipdetr_ship_compon
 
 ### Three-stage demo
 
+The default predictor uses Nano weights. To reproduce the original DraftFormer pipeline, supply its weights and matching `--stage2-config`.
+
 ```bash
-python demo/demo.py \
+conda run -n draftformer python demo/demo.py \
   --stage1-weights ./checkpoints/faster-rcnn.pth \
-  --stage2-weights ./checkpoints/draftformer.pth \
+  --stage2-weights ./checkpoints/draft_perception.pt \
   --input ./demo \
   --stage1-output ./output/demo_result1 \
   --stage2-output ./output/demo_result2 \
   --stage3-output ./output/demo_result3 \
-  --demo-vis-dir ./demo/visualizations \
+  --demo-vis-dir ./output/demo_visualizations \
   --score-thresh 0.3 \
   --device cuda
 ```
@@ -86,7 +86,7 @@ python demo/demo.py \
 ### Estimate depth from predictions
 
 ```bash
-python scripts/estimate_draft_depth_from_predictions.py \
+conda run -n draftformer python -m scripts.estimate_draft_depth_from_predictions \
   --input ./output/demo_result2 \
   --output ./output/demo_result3/predictions_depth.csv
 ```

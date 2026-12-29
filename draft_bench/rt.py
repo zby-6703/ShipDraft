@@ -14,7 +14,7 @@ from torch import nn
 from archive.shipdraft.backbone import HGNetv2
 from archive.shipdraft.encoder import HybridEncoder
 from archive.shipdraft.visual import DecoderLayer, MLP
-from .heads import WaterHead
+from draft_perception.heads import WaterHead
 
 
 def _anchors(shapes):

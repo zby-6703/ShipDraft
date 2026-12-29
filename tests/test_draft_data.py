@@ -62,6 +62,12 @@ class DraftDataTest(unittest.TestCase):
         self.assertEqual(mask.shape, (32, 16))
         self.assertEqual((mask[0, 0], mask[-1, 0]), (0, 1))
 
+    def test_training_requires_neither_hybrid_data_nor_test_images(self):
+        (self.public / "images/test").rename(self.public / "unused")
+        splits = scan(self.public)["splits"]
+        self.assertEqual(set(splits), {"train", "val"})
+        self.assertEqual(len(splits["train"]), 4)
+
     def test_field_excludes_whole_images_by_glyph_not_yolo_id_five(self):
         manifest = scan(self.public, self.hybrid)
         self.assertEqual(manifest["excluded"], [dict(name="pl_drop.png", reason="contains_digit_5")])

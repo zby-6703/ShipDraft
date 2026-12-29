@@ -4,8 +4,8 @@
 
 ## 当前脚本
 
-- `run_train.sh`：按顺序批量训练多个 DraftFormer 配置
-- `predict_draftformer.py`：DraftFormer 通用推理脚本
+- `run_train.sh` 在公开数据上训练 RF-DETR Nano 字符检测与水域分割模型，推理使用 [`python -m draft_perception.predict`](../draft_perception/README.md)
+- `run_train_draftformer.sh`、`predict_draftformer.py` 保留原版 DraftFormer 的批量训练和推理流程
 - `predict_shipdetr.py`：ShipDETR/Faster R-CNN 推理脚本
 - `evaluate_draftformer.py`、`evaluate_shipdetr.py`：模型评估脚本
 - `merge_hybrid_reading.py`：将 hybrid_reading 的 train、val、test 合并为 `all` 分割

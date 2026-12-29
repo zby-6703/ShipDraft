@@ -1,19 +1,10 @@
 #!/usr/bin/env bash
+# Fine-tune the default perception model using the public dataset.
 set -euo pipefail
-
-# 从任意工作目录执行时，先切换到仓库根目录。
-cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 1
-
-echo "===== 开始训练 DraftFormer 主配置 ====="
-python ./DraftFormer/train_net.py \
-  --config-file ./configs/DraftFormer_HybridBackbone_HybridEncoderPixelDecoder_Dual-QuerySharedDecoder.yaml
-
-echo "===== 开始训练 DraftFormer DeformableEncoder 配置 ====="
-python ./DraftFormer/train_net.py \
-  --config-file ./configs/DraftFormer_DeformableEncoder.yaml 
-
-echo "===== 开始训练 DraftFormer Dual-DeformableDecoder 配置 ====="
-python ./DraftFormer/train_net.py \
-  --config-file ./configs/DraftFormer_Dual-DeformableDeocder.yaml   
-  
-echo "===== 所有训练完成 ====="
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+public=./data/public_reading_multitask_original
+if [[ ! -d "$public" && -d "$HOME/data/public_reading_multitask_original" ]]; then
+  public="$HOME/data/public_reading_multitask_original"
+fi
+exec conda run -n draftformer --no-capture-output python -u -m draft_bench \
+  --public "$public" --output ./output/draft_perception "$@"

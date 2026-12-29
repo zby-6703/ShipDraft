@@ -1,5 +1,5 @@
 """Check loss normalization, coordinate inversion, and RF-DETR transfer on CPU."""
-import importlib.util
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -9,9 +9,10 @@ from torchvision.ops import box_convert
 
 from archive.shipdraft.geometry import letterbox_geometry, transform_boxes
 from draft_bench.data import PUBLIC
-from draft_bench.evaluate import restore
 from draft_bench.losses import detection_loss, water_loss
-from draft_bench.rf import RFMultiTask
+from draft_perception import RFMultiTask
+from draft_perception.geometry import restore
+from draft_perception.weights import task_state
 
 WEIGHTS = Path(__file__).resolve().parents[1] / "checkpoints/pretrained/rf-detr-nano.pth"
 
@@ -60,10 +61,8 @@ class TrainingTest(unittest.TestCase):
         self.assertEqual(result[3].shape, (111, 29))
         self.assertTrue(result[3].all())
 
-    @unittest.skipUnless(WEIGHTS.is_file() and importlib.util.find_spec("rfdetr"),
-                         "Requires RF-DETR and local Nano weights")
     def test_rf_gradient_reaches_both_branches(self):
-        model = RFMultiTask(len(PUBLIC), WEIGHTS, hw=(128, 64), queries=16)
+        model = RFMultiTask(hw=(128, 64), queries=16)
         images = torch.rand(2, 3, 128, 64)
         prediction = model(images)
         self.assertEqual(prediction["mask_logits"].shape, (2, 128, 64))
@@ -76,7 +75,46 @@ class TrainingTest(unittest.TestCase):
             grads = [p.grad for p in module.parameters() if p.grad is not None]
             self.assertTrue(any(g.abs().max() > 0 for g in grads))
             self.assertTrue(all(torch.isfinite(g).all() for g in grads))
-        self.assertFalse(model.detector.backbone._forward_hooks)
+        self.assertFalse(model.backbone._forward_hooks)
+
+    def test_restore_native_model_without_pretraining(self):
+        model = RFMultiTask(hw=(128, 64), queries=16).eval()
+        image = torch.rand(1, 3, *model.hw)
+        with tempfile.TemporaryDirectory() as tmp, torch.inference_mode():
+            checkpoint = Path(tmp) / "task.pt"
+            torch.save(dict(model=model.state_dict(), hw=model.hw, classes=PUBLIC), checkpoint)
+            restored = RFMultiTask.from_checkpoint(checkpoint).eval()
+            torch.testing.assert_close(restored(image), model(image), atol=0, rtol=0)
+            torch.save(dict(model=model.state_dict(), hw=model.hw, classes=PUBLIC[::-1]), checkpoint)
+            with self.assertRaisesRegex(ValueError, "character order"):
+                RFMultiTask.from_checkpoint(checkpoint)
+
+    def test_legacy_task_key_mapping(self):
+        original = {
+            "detector._kp_active_mask": torch.empty(0, 0),
+            "detector.backbone.0.encoder.encoder.embeddings.cls_token": 1,
+            "detector.backbone.0.encoder.encoder.encoder.layer.5.attention.attention.key.bias": 2,
+            "detector.backbone.0.projector.stages.0.0.m.0.cv2.bn.weight": 3,
+            "detector.transformer.enc_out_class_embed.0.weight": 4,
+            "detector.transformer.decoder.layers.1.linear1.bias": 5,
+            "water.layers.6.weight": 6,
+        }
+        self.assertEqual(task_state(original), {
+            "backbone.encoder.embeddings.cls_token": 1,
+            "backbone.encoder.blocks.5.attention.key.bias": 2,
+            "backbone.projector.blocks.0.1.norm.weight": 3,
+            "detector.enc_class.weight": 4,
+            "detector.layers.1.linear1.bias": 5,
+            "water.layers.6.weight": 6,
+        })
+
+    @unittest.skipUnless(WEIGHTS.is_file(), "Requires local Nano COCO weights")
+    def test_rf_coco_transfer_keeps_both_character_heads(self):
+        net = RFMultiTask(weights=WEIGHTS, hw=(128, 64), queries=16)
+        self.assertEqual(net.backbone.encoder.embeddings.position_embeddings.shape, (1, 33, 384))
+        self.assertEqual(net.detector.query_feat.weight.shape, (16, 256))
+        for classifier in (net.detector.class_embed, net.detector.enc_class):
+            torch.testing.assert_close(classifier.bias.sigmoid(), torch.full((len(PUBLIC),), .01))
 
 
 if __name__ == "__main__":

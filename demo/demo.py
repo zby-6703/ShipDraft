@@ -1,22 +1,22 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
 """
-DraftFormer ship draft full demo pipeline.
-python demo/demo.py --stage1-weights ./checkpoints/faster-rcnn.pth \
-	  --stage2-weights ./checkpoints/draftformer.pth \
+RF-DETR Nano ship draft demo pipeline.
+conda run -n draftformer python demo/demo.py --stage1-weights ./checkpoints/faster-rcnn.pth \
+	  --stage2-weights ./checkpoints/draft_perception.pt \
 	  --input ./demo --stage1-output ./output/demo_result1 \
 		--stage2-output output/demo_result2 --stage3-output output/demo_result3 \
-		--demo-vis-dir demo/visualizations --score-thresh 0.3 --device cuda
+		--demo-vis-dir output/demo_visualizations --score-thresh 0.3 --device cuda
 
 Three stages:
-1) ROI localization (Fast R-CNN/ShipDETR): detect and crop waterlineArea.
-2) Hybrid multi-task parsing (DraftFormer): digit detection + water segmentation.
+1) ROI localization (Faster R-CNN/ShipDETR): detect and crop waterlineArea.
+2) RF-DETR Nano: character detection + water segmentation.
 3) Structure-Constrained depth estimation: convert visual predictions to depth values.
 Outputs:
 - Stage1 ROI crops: output/demo_result1
 - Stage2 predictions: output/demo_result2
 - Stage3 depth results: output/demo_result3
-- Per-sample stage visualization: demo/visualizations
+- Per-sample stage visualization: output/demo_visualizations
 """
 
 from __future__ import annotations
@@ -24,28 +24,25 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import shutil
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 import cv2
 import numpy as np
-from detectron2.data import MetadataCatalog
 
-from shipdetr.inference_common import (
-	GeneralizedRCNNPredictor,
-	MODEL_TYPE_GENERALIZED_RCNN,
-	MODEL_TYPE_SHIPDETR,
-	ShipDETRPredictor,
-	detect_model_type,
-	setup_cfg,
-)
-from DraftFormer.inference.predictor import DraftFormerPredictor
-from DraftFormer.data.datasets.register_ship_dataset import FINAL_CLASS_NAMES, FINAL_SEG_CLASSES, FINAL_DET_CLASSES
-from utils.algorithms.structure_constrained_vessel_draft_depth_estimation import StructureConstrainedVesselDraftDepthEstimation
+if __package__ in (None, ""):
+	# Support direct execution from a repository checkout.
+	sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from draft_perception import CLASS_NAMES
+from draft_perception.predict import Prediction, Predictor, collect_images, save_prediction
 
 
-IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff"}
+# Legacy JSON can also contain a printed 5. Both models use the same IDs for the other glyphs.
+FINAL_DET_CLASSES = [*CLASS_NAMES, "5"]
 WATERLINE_AREA_CLASS = "waterlineArea"
 WATER_CLASS_NAME = "water"
 DET_CLASS_TO_ID = {name: idx for idx, name in enumerate(FINAL_DET_CLASSES)}
@@ -60,19 +57,6 @@ class RoiSample:
 	roi_image_path: Path
 	bbox_xyxy: List[float]
 	score: float
-
-
-def collect_images(input_path: Path) -> List[Path]:
-	if input_path.is_file() and input_path.suffix.lower() in IMAGE_EXTENSIONS:
-		return [input_path]
-	if not input_path.is_dir():
-		return []
-
-	image_files: List[Path] = []
-	for p in sorted(input_path.iterdir()):
-		if p.is_file() and p.suffix.lower() in IMAGE_EXTENSIONS:
-			image_files.append(p)
-	return image_files
 
 
 def safe_crop(image: np.ndarray, box: np.ndarray) -> Tuple[np.ndarray, Tuple[int, int, int, int]]:
@@ -113,112 +97,6 @@ def save_stage1_visualization(
 		)
 	save_path.parent.mkdir(parents=True, exist_ok=True)
 	cv2.imwrite(str(save_path), vis)
-
-
-def visualize_prediction(
-	image_path: str,
-	prediction,
-	output_path: Path,
-	show_labels: bool = True,
-) -> None:
-	"""Visualize DraftFormer prediction on one ROI image."""
-	img = cv2.imread(image_path)
-	if img is None:
-		print(f"[Stage2] Failed to read image for visualization: {image_path}")
-		return
-
-	for box in prediction.detection.boxes:
-		x1, y1, x2, y2 = box.xyxy.astype(int)
-		cv2.rectangle(img, (x1, y1), (x2, y2), (0, 255, 0), 2)
-		if show_labels:
-			cv2.putText(
-				img,
-				f"{box.class_name}",
-				(x1, max(15, y1 - 2)),
-				cv2.FONT_HERSHEY_SIMPLEX,
-				0.4,
-				(0, 255, 0),
-				1,
-				cv2.LINE_AA,
-			)
-
-	water_mask = prediction.segmentation.get_binary_mask(threshold=0.5)
-	if water_mask.sum() > 0:
-		overlay = img.copy()
-		overlay[water_mask > 0] = [255, 0, 0]
-		cv2.addWeighted(overlay, 0.3, img, 0.7, 0, img)
-
-	output_path.parent.mkdir(parents=True, exist_ok=True)
-	cv2.imwrite(str(output_path), img)
-
-
-def save_prediction_json(
-	prediction,
-	output_path: Path,
-	original_image_path: Optional[str] = None,
-) -> None:
-	"""Save DraftFormer prediction as LabelMe-style JSON."""
-	img_height, img_width = prediction.segmentation.orig_shape
-	if original_image_path:
-		image_name = Path(original_image_path).name
-	elif getattr(prediction, "image_path", None):
-		image_name = Path(prediction.image_path).name
-	else:
-		image_name = ""
-
-	labelme_dict = {
-		"version": "5.5.0",
-		"flags": {},
-		"shapes": [],
-		"imagePath": image_name,
-		"imageData": None,
-		"imageHeight": int(img_height),
-		"imageWidth": int(img_width),
-	}
-
-	for box in prediction.detection.boxes:
-		x1, y1, x2, y2 = [float(v) for v in box.xyxy]
-		labelme_dict["shapes"].append(
-			{
-				"label": box.class_name,
-				"points": [[x1, y1], [x2, y2]],
-				"group_id": None,
-				"description": f"confidence: {box.confidence:.4f}",
-				"shape_type": "rectangle",
-				"flags": {},
-				"mask": None,
-			}
-		)
-
-	water_mask = prediction.segmentation.get_binary_mask()
-	if np.any(water_mask):
-		contours, _ = cv2.findContours(
-			water_mask.astype(np.uint8),
-			cv2.RETR_EXTERNAL,
-			cv2.CHAIN_APPROX_SIMPLE,
-		)
-		for contour in contours:
-			if len(contour) < 3:
-				continue
-			contour = contour.squeeze(axis=1)
-			if contour.ndim != 2 or contour.shape[0] < 3:
-				continue
-			points = [[float(x), float(y)] for x, y in contour]
-			labelme_dict["shapes"].append(
-				{
-					"label": "water",
-					"points": points,
-					"group_id": None,
-					"description": "",
-					"shape_type": "polygon",
-					"flags": {},
-					"mask": None,
-				}
-			)
-
-	output_path.parent.mkdir(parents=True, exist_ok=True)
-	with open(output_path, "w", encoding="utf-8") as f:
-		json.dump(labelme_dict, f, indent=2, ensure_ascii=False)
 
 
 def create_stage3_visualization(
@@ -376,6 +254,14 @@ def run_stage1(
 	score_thresh: float,
 	device: str,
 ) -> List[RoiSample]:
+	from shipdetr.inference_common import (
+		GeneralizedRCNNPredictor,
+		MODEL_TYPE_SHIPDETR,
+		ShipDETRPredictor,
+		detect_model_type,
+		setup_cfg,
+	)
+
 	output_dir.mkdir(parents=True, exist_ok=True)
 	vis_dir.mkdir(parents=True, exist_ok=True)
 
@@ -443,14 +329,12 @@ def run_stage1(
 	return roi_records
 
 
-def run_stage2(
-	roi_records: List[RoiSample],
-	config_file: str,
-	weights: str,
-	output_dir: Path,
-	vis_dir: Path,
-	device: str,
-) -> List[Dict[str, str]]:
+def legacy_predictor(config_file: str, weights: str, device: str):
+	"""Adapt a configured DraftFormer model to the same stage 2 output format."""
+	from detectron2.data import MetadataCatalog
+	from DraftFormer.data.datasets.register_ship_dataset import FINAL_CLASS_NAMES, FINAL_SEG_CLASSES
+	from DraftFormer.inference.predictor import DraftFormerPredictor
+
 	# Predictor initialization reads MetadataCatalog[dataset].thing_classes.
 	# In demo-only inference, dataset root may be absent and registration skipped,
 	# so we prefill metadata for known dataset names.
@@ -463,27 +347,45 @@ def run_stage2(
 				evaluator_type="coco",
 			)
 
-	output_dir.mkdir(parents=True, exist_ok=True)
-	vis_dir.mkdir(parents=True, exist_ok=True)
-
 	predictor = DraftFormerPredictor(
 		config_file=config_file,
 		weights_path=weights,
 		device=device,
 	)
 
+	def predict(path: Path) -> Prediction:
+		result = predictor.predict(str(path))
+		boxes = result.detection.boxes
+		return Prediction(
+			np.asarray([box.xyxy for box in boxes]).reshape(-1, 4),
+			[box.class_name for box in boxes],
+			np.asarray([box.confidence for box in boxes]),
+			result.segmentation.get_binary_mask(),
+		)
+
+	return predict
+
+
+def run_stage2(
+	roi_records: List[RoiSample],
+	config_file: Optional[str],
+	weights: str,
+	output_dir: Path,
+	vis_dir: Path,
+	device: str,
+) -> List[Dict[str, str]]:
+	output_dir.mkdir(parents=True, exist_ok=True)
+	vis_dir.mkdir(parents=True, exist_ok=True)
+	if config_file is None:
+		predictor = Predictor(weights, device)
+	else:
+		predictor = legacy_predictor(config_file, weights, device)
+
 	stage2_records: List[Dict[str, str]] = []
 	for sample in roi_records:
 		image_path = sample.roi_image_path
-		prediction = predictor.predict(str(image_path))
-
-		json_path = output_dir / f"{sample.roi_name}.json"
-		vis_path = output_dir / f"{sample.roi_name}.jpg"
-		save_prediction_json(prediction, json_path, original_image_path=str(image_path))
-		visualize_prediction(str(image_path), prediction, vis_path, show_labels=True)
-
-		demo_vis_path = vis_dir / f"{sample.roi_name}_stage2.jpg"
-		visualize_prediction(str(image_path), prediction, demo_vis_path, show_labels=True)
+		json_path, vis_path = save_prediction(image_path, predictor(image_path), output_dir)
+		shutil.copyfile(vis_path, vis_dir / f"{sample.roi_name}_stage2.jpg")
 
 		stage2_records.append(
 			{
@@ -506,6 +408,8 @@ def run_stage3(
 	vis_dir: Path,
 	vis_scale: float,
 ) -> List[Dict[str, object]]:
+	from utils.algorithms.structure_constrained_vessel_draft_depth_estimation import StructureConstrainedVesselDraftDepthEstimation
+
 	output_dir.mkdir(parents=True, exist_ok=True)
 	vis_dir.mkdir(parents=True, exist_ok=True)
 
@@ -577,20 +481,19 @@ def run_stage3(
 
 
 def parse_args() -> argparse.Namespace:
-	parser = argparse.ArgumentParser(description="DraftFormer three-stage full demo pipeline")
+	parser = argparse.ArgumentParser(description="Three-stage ship draft demo with RF-DETR Nano")
 	parser.add_argument("--stage1-config", default="configs/faster_rcnn_ship_component.yaml", help="Stage1 detect config")
 	parser.add_argument("--stage1-weights", required=True, help="Stage1 detect weights")
 	parser.add_argument(
 		"--stage2-config",
-		default="configs/DraftFormer_HybridBackbone_HybridEncoderPixelDecoder_Dual-QuerySharedDecoder.yaml",
-		help="Stage2 DraftFormer config",
+		help="Select the legacy DraftFormer predictor using this configuration",
 	)
-	parser.add_argument("--stage2-weights", required=True, help="Stage2 DraftFormer weights")
+	parser.add_argument("--stage2-weights", required=True, help="Stage2 RF-DETR Nano checkpoint or legacy weights with --stage2-config")
 	parser.add_argument("--input", default="./demo", help="Input image or directory")
 	parser.add_argument("--stage1-output", default="./output/demo_result1", help="Stage1 ROI output directory")
 	parser.add_argument("--stage2-output", default="./output/demo_result2", help="Stage2 output directory")
 	parser.add_argument("--stage3-output", default="./output/demo_result3", help="Stage3 output directory")
-	parser.add_argument("--demo-vis-dir", default="./demo/visualizations", help="Per-sample stage visualization directory")
+	parser.add_argument("--demo-vis-dir", default="./output/demo_visualizations", help="Per-sample stage visualization directory")
 	parser.add_argument("--score-thresh", type=float, default=0.3, help="Stage1 score threshold for waterlineArea")
 	parser.add_argument("--device", default="cuda", choices=["cuda", "cpu"], help="Inference device")
 	parser.add_argument("--stage3-vis-scale", type=float, default=2.0, help="Stage3 visualization scale for high-resolution rendering")
@@ -637,7 +540,7 @@ def main() -> None:
 		return
 
 	# Stage 2
-	print("\n[Stage2] Hybrid multi-task visual parsing start...")
+	print("\n[Stage2] Character detection and water segmentation start...")
 	stage2_records = run_stage2(
 		roi_records=stage1_records,
 		config_file=args.stage2_config,

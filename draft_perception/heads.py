@@ -1,4 +1,4 @@
-"""Identical water classifier for both detectors."""
+"""Pixel-shuffle head for water segmentation on shared features."""
 from torch import nn
 from torch.nn import functional as F
 

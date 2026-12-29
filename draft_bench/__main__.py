@@ -1,4 +1,4 @@
-"""Run an equal-budget RT-DETRv4-S vs RF-DETR Nano perception comparison."""
+"""Train RF-DETR Nano on public data, optionally comparing it with RT-DETRv4-S."""
 import argparse
 import gc
 import math
@@ -11,20 +11,21 @@ from torch.utils.data import DataLoader
 
 from archive.comparison.data import order_for
 from archive.shipdraft.runtime import configure, read_json, save_checkpoint, sha256, write_json
+from draft_perception import RFMultiTask
 
 from .data import HW, PUBLIC, Crops, scan, training_batch
 from .evaluate import benchmark, eval_batch, evaluate
 from .losses import detection_loss, water_loss
-from .rf import RFMultiTask
 from .rt import RTMultiTask
 
 MODELS = {"rt": (RTMultiTask, "rtv4_hgnetv2_s_coco.pth"), "rf": (RFMultiTask, "rf-detr-nano.pth")}
 
 
-def build(args, name):
+def build(args, name, *, pretrained=True):
     configure(args.seed, threads=3)
     model, file = MODELS[name]
-    return model(len(PUBLIC), args.weights / file, hw=HW).cuda()
+    weights = args.weights / file if pretrained or name == "rt" else None
+    return model(len(PUBLIC), weights, hw=HW).cuda()
 
 
 def loader(args, manifest, group):
@@ -44,7 +45,8 @@ def train(args, name, manifest):
     net = build(args, name)
     train_data = loader(args, manifest, "train")
     val_data = loader(args, manifest, "val")
-    backbone = set(net.backbone.parameters())
+    # The P4 projector uses the head learning rate, as in the original Nano run.
+    backbone = set((net.backbone.encoder if name == "rf" else net.backbone).parameters())
     groups = [dict(params=[p for p in net.parameters() if (p in backbone) == is_backbone])
               for is_backbone in (True, False)]
     optimizer = torch.optim.AdamW(groups, lr=args.lr, weight_decay=1e-4, fused=True)
@@ -89,7 +91,8 @@ def train(args, name, manifest):
             entry.update(val=val, score=score)
             if score > best:
                 best = score
-                save_checkpoint(folder / "best.pt", dict(model=net.state_dict(), epoch=epoch, score=score))
+                save_checkpoint(folder / "best.pt", dict(model=net.state_dict(), epoch=epoch, score=score,
+                                                        hw=HW, classes=PUBLIC))
         history.append(entry)
         write_json(folder / "history.json", history)
         save_checkpoint(folder / "last.pt", dict(model=net.state_dict(), optimizer=optimizer.state_dict(),
@@ -104,7 +107,7 @@ def train(args, name, manifest):
 
 def test(args, name, manifest):
     folder = args.output / name
-    net = build(args, name)
+    net = build(args, name, pretrained=False)
     state = torch.load(folder / "best.pt", weights_only=True, map_location="cpu")
     net.load_state_dict(state["model"])
     selected = read_json(folder / "complete.json")
@@ -123,7 +126,8 @@ def test(args, name, manifest):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--public", type=Path, required=True)
-    parser.add_argument("--hybrid", type=Path, required=True)
+    parser.add_argument("--hybrid", type=Path, help="Include the public and filtered field tests")
+    parser.add_argument("--models", nargs="+", choices=MODELS, default=["rf"])
     parser.add_argument("--weights", type=Path, default=Path("checkpoints/pretrained"))
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--epochs", type=int, default=30)
@@ -141,24 +145,27 @@ def main():
           "excluded", len(manifest["excluded"]), "public duplicates retained", len(manifest["duplicates"]))
     plan = dict(epochs=args.epochs, batch=args.batch, lr=args.lr, seed=args.seed,
                 hw=list(HW), classes=list(PUBLIC), gpu=torch.cuda.get_device_name(),
-                versions={k: version(k) for k in ("rfdetr", "torch", "torchvision", "pycocotools")},
-                weights={file: sha256(args.weights/file) for _, file in MODELS.values()})
+                versions={k: version(k) for k in ("torch", "torchvision", "pycocotools")},
+                weights={MODELS[k][1]: sha256(args.weights/MODELS[k][1]) for k in args.models})
     args.output.mkdir(parents=True, exist_ok=True)
     if any(args.output.iterdir()):
         if not args.resume:
             parser.error("Use a new output directory or --resume")
-        if read_json(args.output / "plan.json") != plan or read_json(args.output / "manifest.json") != manifest:
+        previous = read_json(args.output / "plan.json")
+        previous["versions"].pop("rfdetr", None)  # Metadata recorded by the original comparison.
+        if previous != plan or read_json(args.output / "manifest.json") != manifest:
             parser.error("Data or run settings changed. Use a new output directory.")
     else:
         write_json(args.output / "plan.json", plan)
         write_json(args.output / "manifest.json", manifest)
-    for name in MODELS:
+    for name in args.models:
         train(args, name, manifest)
         gc.collect()
         torch.cuda.empty_cache()
-    # Both selections are frozen before either model sees any test image.
-    report = {name: test(args, name, manifest) for name in MODELS}
-    write_json(args.output / "summary.json", report)
+    if args.hybrid:
+        # All selections are frozen before any model sees a test image.
+        report = {name: test(args, name, manifest) for name in args.models}
+        write_json(args.output / "summary.json", report)
 
 
 if __name__ == "__main__":

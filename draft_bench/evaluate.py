@@ -1,13 +1,12 @@
 """Restore predictions to original pixels before scoring either task."""
 import time
 
-import cv2
 import numpy as np
 import torch
 from torchvision.ops import box_convert
 
-from archive.shipdraft.geometry import inverse_points
 from archive.shipdraft.runtime import write_json
+from draft_perception.geometry import restore
 
 from .data import PUBLIC, original_targets
 from .metrics import Metrics
@@ -17,17 +16,6 @@ from .reading import Reader
 def eval_batch(items):
     images, geometries, indices = zip(*items)
     return torch.stack(images), geometries, indices
-
-
-def restore(geo, boxes, labels, scores, mask_logits):
-    oh, ow = geo["original_hw"]
-    rh, rw = geo["resized_hw"]
-    x, y = geo["offset_xy"]
-    original = inverse_points(boxes.reshape(-1, 2), geo).reshape(-1, 4)
-    original = np.clip(original, 0, [ow, oh, ow, oh])
-    keep = (original[:, 2:] > original[:, :2]).all(1)
-    mask = cv2.resize(mask_logits[y:y+rh, x:x+rw], (ow, oh), interpolation=cv2.INTER_LINEAR) > 0
-    return original[keep], labels[keep], scores[keep], mask
 
 
 @torch.inference_mode()

@@ -1,4 +1,4 @@
-# Third-party components used by the lightweight comparison
+# Third-party components in the perception models
 
 ## RT-DETRv4
 
@@ -15,6 +15,18 @@ denoising during fine-tuning. See the [Apache 2.0 license](licenses/RT-DETRv4.tx
 
 ## RF-DETR
 
-`draft_bench/rf.py` uses the [RF-DETR](https://github.com/roboflow/rf-detr)
-Python package and its Nano object detector. The package and pretrained
-checkpoints are installed separately.
+`draft_perception/backbone.py` and `draft_perception/decoder.py` adapt the
+Nano backbone, projector, LW-DETR detector, transformer and deformable
+attention in [RF-DETR](https://github.com/roboflow/rf-detr) 1.14.2.
+The local PyTorch implementation uses one P4 scale and one query group.
+The character detector and this project's water segmentation head share
+the same features. `draft_perception/weights.py` imports the Nano weights
+from a local checkpoint. No RF-DETR installation is required.
+See the [Apache 2.0 license](licenses/RF-DETR.txt).
+
+- RF-DETR copyright (c) 2025 Roboflow. All Rights Reserved.
+- DINOv2 adaptations copyright 2024 Meta Inc. and the HuggingFace Inc. team.
+- LW-DETR copyright (c) 2024 Baidu. All Rights Reserved.
+- ViTDet and DETR copyright (c) Facebook, Inc. and its affiliates. All Rights Reserved.
+- Conditional DETR copyright (c) 2021 Microsoft. All Rights Reserved.
+- Deformable DETR copyright (c) 2020 SenseTime. All Rights Reserved.

@@ -11,11 +11,11 @@ from torch.nn.utils.rnn import pad_sequence
 
 from archive.shipdraft.data import polygon_mask
 from archive.shipdraft.geometry import preprocess_image, transform_boxes
+from draft_perception import CLASS_NAMES as PUBLIC, IMAGE_HW as HW
+from draft_perception.geometry import preprocess_image as inference_image
 
 # Unmodified YOLO IDs. Keep the metre symbol distinct from a printed zero.
-PUBLIC = tuple("0123468M")
 ALL = PUBLIC + ("5",)
-HW = (512, 256)
 
 
 def _pixels(path):
@@ -41,12 +41,13 @@ def _depths(root, split):
     return result
 
 
-def scan(public: Path, hybrid: Path):
+def scan(public: Path, hybrid: Path | None = None):
     """Audit public duplicates without changing membership. Never include the all/ mirror."""
     seen, duplicates, excluded = {}, [], []
-    splits = dict(train=[], val=[], test=[], field=[])
+    groups = ("test", "val", "train", "field") if hybrid else ("val", "train")
+    splits = {group: [] for group in groups}
     # Scan every public image before checking field images, even those later excluded.
-    for group in ("test", "val", "train", "field"):
+    for group in groups:
         field = group == "field"
         root = hybrid if field else public
         for split in (("train", "val", "test") if field else (group,)):
@@ -138,11 +139,12 @@ class Crops(torch.utils.data.Dataset):
         index, view = item if self.train else (item, 0)
         row = self.rows[index]
         path = self.root / "images" / row["split"] / row["name"]
+        if not self.train:
+            image, geo = inference_image(path, HW)
+            return image, geo, index
         with torch.random.fork_rng(devices=[]):
             torch.random.default_generator.manual_seed(view)
             image, geo = preprocess_image(path, HW, augment=bool(view), augmentation_profile="robust")
-        if not self.train:
-            return image, geo, index
         boxes, labels, polygon = self.targets[index]
         mask = (polygon_mask(polygon, geo) if polygon is not None else
                 torch.full(HW, -1, dtype=torch.int8))
