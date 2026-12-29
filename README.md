@@ -93,6 +93,8 @@ python scripts/estimate_draft_depth_from_predictions.py \
 
 训练和评估示例见 `scripts/README.md`、`configs/README.md`。训练前请确认本地数据目录结构与数据注册代码中的 `images/`、`detect_labels/` 和 `segment_labels/` 相符。
 
+仅使用公开水尺数据微调 RT-DETRv4-S 和 RF-DETR Nano，比较字符检测、水域分割和自采图像上的结构读数，请参阅[轻量双任务模型对照](draft_bench/README.md)。
+
 在同一数据划分上重训 MTL-VDR、VDDNet、SDRNet、shipdraft 和 DraftFormer，并比较 shipdraft 的原生读数与结构约束读数，请参阅 [hybrid_reading 对比实验](archive/comparison/README.md)。
 
 ## 公开发布前检查

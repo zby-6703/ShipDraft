@@ -1,0 +1,48 @@
+# 水尺字符检测与水域分割对照
+
+比较 [RT-DETRv4-S](https://github.com/AIMIA-PKU/RT-DETRv4) 和 [RF-DETR Nano](https://github.com/roboflow/rf-detr) 的双任务版本。输入为裁剪后的水尺图，输出为字符框和逐像素水域概率。区域定位不参与本实验。两组预测另外送入同一套已有结构约束读数算法。
+
+## 准备
+
+在仓库根目录使用支持 BF16 的 CUDA 设备和项目的 `draftformer` 环境。额外安装 RF-DETR 核心包即可。代码依赖该版本的模型构造接口。
+
+```bash
+conda run -n draftformer python -m pip install rfdetr==1.14.2
+```
+
+将通用 COCO 权重放在 `checkpoints/pretrained/`，按下表命名。训练会记录两个文件的 SHA-256。
+
+| 文件 | 来源 | 迁移方式 |
+| --- | --- | --- |
+| `rtv4_hgnetv2_s_coco.pth` | [官方 Performance 表中的 S 行](https://github.com/AIMIA-PKU/RT-DETRv4#-performance) | 使用 EMA 的 HGNetv2、混合编码器、框提议、三层解码、分布式框精修和质量估计。微调阶段关闭蒸馏与去噪。 |
+| `rf-detr-nano.pth` | [Roboflow Nano COCO 权重](https://repo.roboflow.com/rfdetr/nano_coco/checkpoint_best_regular.pth) | 使用 DINOv2、投影层、两层解码器和第一个查询组的前 100 个查询，将位置编码从 24×24 插值到 32×16。 |
+
+两者都重新初始化字符分类层。在 RT 的 P3 和 RF 的 P4 上接相同的轻量水域头，分别使用各自最高分辨率的编码特征。两者的通用预训练过程、特征步长和解码器深度不同。对比结果对应这两种具体适配和共同微调预算。
+
+## 运行
+
+```bash
+conda run -n draftformer --no-capture-output python -u -m draft_bench \
+  --public ./data/public_reading_multitask_original \
+  --hybrid ./data/hybrid_reading \
+  --output ./output/det_public/s3408_e30 \
+  --epochs 30 --batch 16 --lr 0.0002 --seed 3408
+```
+
+两个根目录均采用 [YOLO 目录结构](../data/README.md)。`--hybrid` 还需提供各划分的 `{split}_draft_values.csv`，列为 `filename` 和以米计的 `true_depth`。路径可直接指向现有数据目录。程序只读源文件。在相同代码下用原命令加 `--resume` 继续中断的实验，启动时会检查清单、训练设置、设备和依赖版本、预训练文件摘要。完成训练后再次执行会重跑测速和两组测试。
+
+- 公开集使用原版检测和分割标注。完整保留原训练、验证、测试三个划分。对解码后像素完全相同的图只记录关系，跨划分重复可能抬高公开集成绩。训练和选模不读取参考读数。公开测试图按文件名和像素与混合目录匹配，仅读数评估使用混合目录的本地参考值。
+- 自采集汇集混合目录 train、val、test 中名称含 `pl_` 的图，跳过 all 镜像。逐图检查检测标注，含任一字符 5 的整张图排除。YOLO ID 0 至 8 分别为 `0 1 2 3 4 6 8 M 5`，ID 5 是字符 6。无检测标注的图仍可参与其他有标注的任务。程序核对公开和自采数据之间的像素重叠。该检查无法确认是否同船或同一视频。
+- 两组仅在公开训练图上微调。按相同顺序和增强种子进行等比缩放、平移、颜色等增强，填充至高 512、宽 256。输入为 RGB，RF 额外使用其预训练均值和标准差。每个检测器使用 100 个查询。逐层匈牙利匹配并平均检测损失，Focal、L1 和 GIoU 权重为 2、5、2。水域损失为 BCE 加 Dice。缺少水域标注和填充区域不参与分割损失。
+- AdamW 权重衰减 0.0001，骨干学习率为其余参数的 0.1 倍，首轮线性预热，余弦衰减至峰值的 0.1 倍，梯度范数上限 1。首轮、每个偶数轮和末轮运行公开验证，按字符 AP 和水域 IoU 的算术平均值选模，同分取较早一轮。两份权重均确定后才运行测试。
+
+## 读结果
+
+`plan.json` 和 `manifest.json` 保存参数、数据清单、重复与排除记录。模型目录下有 `history.json`、`best.pt`、`last.pt` 和 `complete.json`。汇总见 `summary.json`。每个模型的 `test/` 与 `field/` 分别保存公开、自采指标、逐图读数和原尺寸预测缓存，可用于后续固定视觉输出比较估计器。
+
+- 原图尺度按查询取最高分字符。裁到图像边界并过滤零面积框。COCO AP 取 IoU 0.50 至 0.95、步长 0.05，不预设置信度门槛。AP50 只用 IoU 0.50。微平均精确率和召回率使用置信度 ≥ 0.3、IoU ≥ 0.5。无字符标注的图跳过检测计分。
+- 水域按原图插值后概率大于 0.5 二值化，按有标注图的总像素汇总前景 IoU 和 Dice。水线上缘距离只在两掩码都有水的共同列上计算，先图内再图间平均，另报共同列覆盖率。
+- 结构读数使用原始 M 字符和 0.3 的检测阈值。未找到原始水线的结果计缺测，保留旧算法原始输出供核验。误差单位为 cm，MAE、RMSE、中位数和 P95 按成功且有参考的图计算。覆盖率、严格小于 5 或 10 cm 的比例及超过 20 cm 的比例以全部有参考图为分母，同时单列缺测、无参考却输出读数的数量。
+- 延迟在 GPU 上对同一张验证裁图测量，BF16，单张串行，预热 20 次后同步计时 100 次。包含双任务前向，排除文件读取、预处理、传输和读数。模型参数量包含两项任务头。
+
+只在本地保留数据、权重和实验输出。测试命令为 `conda run -n draftformer python -m unittest discover -s tests -v`。

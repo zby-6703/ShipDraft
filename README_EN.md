@@ -93,6 +93,8 @@ python scripts/estimate_draft_depth_from_predictions.py \
 
 See `scripts/README.md` and `configs/README.md` for training and evaluation commands. Before training, make sure the local dataset follows the `images/`, `detect_labels/`, and `segment_labels/` layout expected by the dataset registration code.
 
+The [lightweight multi-task comparison](draft_bench/README.md) fine-tunes RT-DETRv4-S and RF-DETR Nano on public data and evaluates character detection, water segmentation and structure-constrained readings on separate public and field test sets.
+
 The [hybrid_reading comparison guide](archive/comparison/README.md) covers training MTL-VDR, VDDNet, SDRNet, shipdraft and DraftFormer on the same split and comparing the native and structure-constrained readers on shared shipdraft predictions.
 
 ## Release checklist
