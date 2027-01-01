@@ -7,9 +7,9 @@ from pathlib import Path
 import numpy as np
 from scipy.optimize import linear_sum_assignment
 
-from shipdraft.algorithm import GridPatternMatcher
+from archive.reading_v7.algorithm import GridPatternMatcher
 from shipdraft.data import original_targets
-from shipdraft.reading import Reader
+from archive.reading_v7 import Reader
 from shipdraft.runtime import read_json, write_json
 from shipdraft.vision import CLASS_NAMES, WATER_ID
 

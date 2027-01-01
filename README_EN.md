@@ -40,6 +40,21 @@ The reviewed pairs in `PLC/` label the whole-metre mark `M` as `0`. Box and mask
 
 [The one-time converter](shipdraft/convert.py) reads the legacy annotations and depth tables. Routine loading only needs the image and JSON pairs.
 
+## Structure-constrained reading
+
+The [reader](shipdraft/algorithm.py) expects a roughly upright two-character metric scale descending by 0.2 m per row. Tick `k` has value `k / 5` metres. Its left character is `k // 5` and its right character is `M2468[k % 5]`, with `0` equivalent to `M` on the right. The range is 0.2 to 9.8 m. The detector retains its original vocabulary.
+
+Rows are grouped by vertical position and character height. A nearby weak character can complete an existing row. Dynamic programming aligns the observed characters to descending ticks, using local row spacing to estimate missing intervals. Tied paths return `ambiguous_scale`. Interpolated rows never vote or enter the local depth fit. A single row requires a pitch estimate of 1.3 character heights. A consistently misread metre column or a strongly rotated scale can still produce a large error.
+
+Evaluation writes `scales` to each record in `readings.json`. Prediction exports `predicted_scales` in LabelMe JSON. Each row includes the original and decoded characters, value in metres, pixel centre and an interpolation flag. Original detections retain their predicted labels.
+
+To compare against the [archived grid reader](archive/reading_v7/) on a previous evaluation cache, run the following command. It checks the original readings, separates coverage changes from paired errors and times both CPU readers in alternating order without model inference or disk I/O.
+
+```bash
+conda run -n draftformer python -m archive.reading_v7.compare \
+  --cache runs/baseline_20270101 --output runs/reading_comparison --repeats 7
+```
+
 ## Run from the repository root
 
 ```bash

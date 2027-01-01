@@ -9,7 +9,7 @@ import numpy as np
 from archive.reading_v10.evaluate import ambiguity, character_counts, character_matches
 from archive.reading_v10.matcher import ScaleMatcher, decode, mark, offsets, predict
 from archive.reading_v10.probe import record
-from shipdraft.algorithm import DetBox, GlobalTemplate
+from archive.reading_v7.algorithm import DetBox, GlobalTemplate
 from shipdraft.vision import CLASS_NAMES
 
 

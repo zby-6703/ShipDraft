@@ -222,7 +222,7 @@ def main():
     pretrained = {} if args.from_scratch else fingerprints(args.pretrained_dir, args.models)
     manifest = scan(args.data)
     fingerprint = hashlib.sha256(json.dumps(manifest, sort_keys=True).encode()).hexdigest()
-    sources = [*sorted((ROOT / "archive").rglob("*.py")), ROOT / "shipdraft/algorithm.py",
+    sources = [*sorted((ROOT / "archive").rglob("*.py")), ROOT / "shipdraft/reading.py",
                ROOT / "shipdraft/data.py", ROOT / "shipdraft/vision/model.py"]
     hashes = {str(file.relative_to(ROOT)): sha256(file) for file in sources}
     if args.reference_root:

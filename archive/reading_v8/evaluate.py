@@ -6,7 +6,7 @@ from time import perf_counter
 
 import numpy as np
 
-from shipdraft.reading import Reader
+from archive.reading_v7 import Reader
 from shipdraft.runtime import configure, read_json, sha256, write_json
 from shipdraft.vision import CLASS_NAMES
 from .matcher import JointReader, STAGES

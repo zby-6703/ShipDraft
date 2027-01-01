@@ -53,6 +53,24 @@ conda run -n draftformer python -m shipdraft.convert \
   --destination ~/data/shipdraft
 ```
 
+## 结构约束读数
+
+[默认读数器](shipdraft/algorithm.py) 接收原图坐标下的字符框、类别、置信度和水体掩码。适用于大致竖直、向下每格递减 0.2 m 的双字符公制水尺，支持一位整数，刻度范围为 0.2 至 9.8 m。视觉模型能识别的字符仍受训练词表限制。
+
+1. 按字符中心纵坐标和字高分行。默认置信度至少 0.30 的框可以建行。单字行可使用同排相邻的弱框补充另一位，最低置信度为 0.05。弱框不能单独建行或改变行高、行中心。取刻度区域内有水列的水体上边缘中位数，保留中心在水线以上的行。
+2. 用整数格号 `k` 表示 `k / 5` 米。左位是 `k // 5`，右位按 `k % 5` 从 `M2468` 中取值，右位 `0` 与 `M` 等价。动态规划在递减格号中同时确定整米位与跨格数。两个字符各按匹配置信度投票，整行匹配另加两者的乘积。孤立单字可解释为任一列，只投一次。
+3. 以附近实测行距估计格距，跨格数与归一化行距每相差一格，平方误差乘以 3 作为代价。并列最优时返回 `ambiguous_scale`。例如等距的 `3M 28 36 2_` 可恢复为 `3M 28 26 24`，仅见 `_8 _6` 时无法确定整米数。
+4. 只在已确定的两行间插值补行。用离水线最近的至多五个实测行拟合读数，单行按 1.3 倍字高估算格距。推断行不参与投票和拟合。单行、整列一致误识和大幅旋转仍可能造成大误差。
+
+评估的 `readings.json` 包含逐图 `scales`，推理的 LabelMe JSON 使用 `predicted_scales`。每行记录观测字符 `raw_char`、解码结果 `corrected`、读数 `value`（米）、行中心 `y_center` 和整行补全标志 `is_inferred`。原始检测类别保持不变。
+
+可用[旧版读数器](archive/reading_v7/)的评估缓存做逐图对比。将 `--cache` 指向含旧版 `manifest.json`、`summary.json` 和两个划分预测的目录。程序先核对原读数，分别记录共同读出、失去和新增读数，交替计时，排除模型前向与文件读写。
+
+```bash
+conda run -n draftformer python -m archive.reading_v7.compare \
+  --cache runs/baseline_20270101 --output runs/reading_comparison --repeats 7
+```
+
 ## 训练、评估与推理
 
 ```bash

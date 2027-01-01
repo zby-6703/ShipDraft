@@ -13,7 +13,7 @@ import archive
 from archive.shipdraft.geometry import CHAR_CLASSES, INPUT_HW, inverse_points
 from archive.shipdraft.losses import TrainingLoss
 from archive.shipdraft.model import PointDraft
-from shipdraft.algorithm import StructureConstrainedVesselDraftDepthEstimation
+from archive.reading_v7.algorithm import StructureConstrainedVesselDraftDepthEstimation
 
 ROOT = Path(__file__).resolve().parents[2]
 LITERATURE = ("mtlvdr", "vddnet")

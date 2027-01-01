@@ -1,8 +1,8 @@
 """Jointly recover row numbers and glyphs of a metric draft scale."""
 import numpy as np
 
-from shipdraft.algorithm import GridPatternMatcher, GridRow, TEMPLATE_MAX_DEPTH, TEMPLATE_MIN_DEPTH
-from shipdraft.reading import Reader
+from archive.reading_v7.algorithm import GridPatternMatcher, GridRow, TEMPLATE_MAX_DEPTH, TEMPLATE_MIN_DEPTH
+from archive.reading_v7 import Reader
 
 
 RIGHT = "M2468"

@@ -1,13 +1,15 @@
-"""Evaluate the existing structure-constrained reader on one split at a time."""
+"""Evaluate a structure-constrained reader on one split at a time."""
 import numpy as np
 
 from .algorithm import StructureConstrainedVesselDraftDepthEstimation
 
 
 class Reader:
-    def __init__(self, class_names):
-        self.estimator = StructureConstrainedVesselDraftDepthEstimation(
-            class_names=list(class_names), water_class_id=1, min_confidence=.3,
+    estimator_type = StructureConstrainedVesselDraftDepthEstimation
+
+    def __init__(self, class_names, min_confidence=.3):
+        self.estimator = self.estimator_type(
+            class_names=list(class_names), water_class_id=1, min_confidence=min_confidence,
         )
         self.rows = []
 
@@ -34,6 +36,7 @@ class Reader:
         error = abs(depth - truth) * 100 if truth is not None and depth is not None else None
         self.rows.append(dict(name=str(name), truth_m=truth, draft_m=depth, error_cm=error,
                               status=status, waterline_y_raw=raw_y, raw_draft_m=raw_depth))
+        return result
 
     def compute(self):
         """Error quantiles use successful reads. Rates use all images with a reference."""

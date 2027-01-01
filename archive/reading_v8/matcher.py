@@ -1,8 +1,8 @@
 """Experimental joint digit and scale decoding. State 0 is the highest mark (6M)."""
 import numpy as np
 
-from shipdraft.algorithm import DetBox, GridPatternMatcher, GridRow
-from shipdraft.reading import Reader
+from archive.reading_v7.algorithm import DetBox, GridPatternMatcher, GridRow
+from archive.reading_v7 import Reader
 from shipdraft.vision import CLASS_NAMES
 
 STAGES = ("v8.1", "v8.2", "v8.3")

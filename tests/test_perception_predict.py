@@ -111,6 +111,24 @@ class PredictTest(unittest.TestCase):
             self.assertEqual(saved["masks"].shape, (0, 16, 16))
             self.assertEqual(saved["boxes"].shape, (0, 4))
 
+    def test_weak_companion_is_available_to_reader_but_not_exported_as_a_detection(self):
+        def two_glyphs(images):
+            logits = images.new_full((1, 3, 9), -6)
+            logits[0, 0, 3] = np.log(.25)  # 0.2 for integer 3
+            logits[0, 1, 7] = logits[0, 2, 8] = 3
+            boxes = images.new_tensor([[[.375, .375, .25, .125], [.625, .375, .25, .125],
+                                        [.5, .625, 1., .25]]])
+            masks = images.new_full((1, 3, 16, 8), -1)
+            masks[0, 2, 8:] = 1
+            return dict(pred_logits=logits, pred_boxes=boxes, pred_masks=masks)
+
+        self.model.forward = two_glyphs
+        self.cli(self.path)
+        result = json.loads((self.output / "sample.json").read_text())
+        self.assertEqual(result["reading_status"], "ok")
+        self.assertEqual(result["predicted_scales"][0]["corrected"], "3M")
+        self.assertNotIn("3", [shape["label"] for shape in result["shapes"]])
+
     def test_odd_padding_is_removed_after_mask_upsampling(self):
         geo = dict(original_hw=(7, 12), image_hw=(12, 12), resized_hw=(7, 12),
                    offset_xy=(0, 2), scale_xy=(1., 1.))

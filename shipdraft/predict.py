@@ -3,7 +3,7 @@ import argparse
 import json
 import os
 import time
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path
 
 import cv2
@@ -11,7 +11,7 @@ import numpy as np
 import torch
 
 from .data import IMAGE_EXTENSIONS
-from .geometry import Instances, preprocess_image, restore_instances
+from .geometry import Instances, preprocess_image, restore_boxes, restore_instances
 from .reading import Reader
 from .runtime import DEFAULT_WEIGHTS, RUNS
 from .vision import CLASS_NAMES, INSTANCE_NAMES, WATER_ID, RFDETRSegNano
@@ -30,6 +30,7 @@ class Prediction:
     scores: np.ndarray
     water: np.ndarray
     instances: Instances
+    reading: dict
 
 
 class Predictor:
@@ -51,9 +52,17 @@ class Predictor:
         boxes, labels, scores = (t.cpu().numpy() for t in (boxes, labels, scores))
         logits = pred["pred_masks"][0].float().cpu().numpy()
         instances = restore_instances(geo, boxes, labels, scores, logits, self.score_thresh)
+        water = instances.water_mask(self.score_thresh)
+        # As in evaluation, give the reader weak companion glyphs without exporting
+        # low-confidence masks or boxes as detections.
+        chars = labels != WATER_ID
+        coords, valid = restore_boxes(geo, boxes[chars])
+        reader = Reader(CLASS_NAMES, min_confidence=max(.3, self.score_thresh))
+        details = reader.add(path.name, None, coords, labels[chars][valid], scores[chars][valid], water)
+        reading = dict(reader.rows[0], scales=[asdict(s) for s in details.scales])
         marks = instances.labels != WATER_ID
         return Prediction(instances.boxes[marks], [CLASS_NAMES[i] for i in instances.labels[marks]],
-                          instances.scores[marks], instances.water_mask(self.score_thresh), instances)
+                          instances.scores[marks], water, instances, reading)
 
 
 def _mask_polygons(mask):
@@ -110,9 +119,7 @@ def save_prediction(path: Path, result: Prediction, output_dir: Path) -> tuple[P
     _save_instances(instance_path, instances, image, shapes)
     marks = instances.labels != WATER_ID
     groups = instances.query_ids[marks].tolist()
-    reader = Reader(CLASS_NAMES)
-    reader.add(path.name, None, result.boxes, instances.labels[marks], result.scores, result.water)
-    reading = reader.rows[0]
+    reading = result.reading
     color = (0, 255, 0)
     for box, name, score, group in zip(result.boxes, result.names, result.scores, groups, strict=True):
         shapes.append(dict(label=name, points=box.reshape(2, 2).tolist(), group_id=group,
@@ -128,7 +135,7 @@ def save_prediction(path: Path, result: Prediction, output_dir: Path) -> tuple[P
     annotation = dict(version="5.5.0", flags={}, shapes=shapes, imagePath=os.path.relpath(path, output_dir),
                       imageData=None, imageHeight=image.shape[0], imageWidth=image.shape[1],
                       instancesPath=instance_path.name, predicted_depth_m=reading["draft_m"],
-                      reading_status=reading["status"])
+                      reading_status=reading["status"], predicted_scales=reading["scales"])
     json_path.write_text(json.dumps(annotation, ensure_ascii=False, allow_nan=False, indent=2), encoding="utf-8")
     return json_path, vis_path
 

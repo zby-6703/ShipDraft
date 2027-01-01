@@ -11,7 +11,7 @@ from torchvision.ops import box_iou
 from archive.reading_v8.evaluate import metrics
 from archive.reading_v9.evaluate import changes, error_cm
 from shipdraft.data import load_split
-from shipdraft.reading import Reader
+from archive.reading_v7 import Reader
 from shipdraft.runtime import DATA, configure, read_json, sha256, write_json
 from shipdraft.vision import CLASS_NAMES
 from .matcher import RIGHT, predict

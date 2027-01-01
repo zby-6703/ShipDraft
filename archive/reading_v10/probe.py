@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 
 from archive.reading_v9.probe import pairs
-from shipdraft.algorithm import DetBox, GridPatternMatcher
+from archive.reading_v7.algorithm import DetBox, GridPatternMatcher
 from shipdraft.data import DATA, load_split
 from shipdraft.vision import CLASS_NAMES
 from .matcher import ScaleMatcher

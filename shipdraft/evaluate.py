@@ -1,7 +1,7 @@
 """Restore predictions to original pixels before scoring either task."""
 import argparse
 import time
-from dataclasses import replace
+from dataclasses import asdict, replace
 from pathlib import Path
 
 import numpy as np
@@ -64,7 +64,8 @@ def evaluate(net, loader, output=None):
             instance_metrics.add(gt_boxes, gt_labels, gt_mask, scored_instances)
             metrics.add(gt_boxes, gt_labels, gt_mask, boxes_i, scored_labels, scores_i, mask)
             if reader:
-                reader.add(row["name"], row["truth"], *result)
+                details = reader.add(row["name"], row["truth"], *result)
+                reader.rows[-1]["scales"] = [asdict(s) for s in details.scales]
                 # Store exactly the observations used by the reader for later paired ablations.
                 np.savez_compressed(output / (row["name"] + ".npz"), boxes=boxes_i, labels=labels_i,
                                     scores=scores_i, mask=mask, query_ids=instances.query_ids,
