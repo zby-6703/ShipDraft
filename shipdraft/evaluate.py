@@ -1,6 +1,7 @@
 """Restore predictions to original pixels before scoring either task."""
 import argparse
 import time
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -29,6 +30,11 @@ def instance_observations(geo, boxes, labels, scores, mask_logits):
     return result, instances
 
 
+def _m_as_zero(labels):
+    """PLC uses 0 for both glyphs. Leave the reader's original predictions intact."""
+    return np.where(labels == CLASS_NAMES.index("M"), CLASS_NAMES.index("0"), labels)
+
+
 @torch.inference_mode()
 def evaluate(net, loader, output=None):
     net.eval()
@@ -46,20 +52,28 @@ def evaluate(net, loader, output=None):
         values = [t.cpu().numpy() for t in (boxes, labels, scores, masks.float())]
         for idx, geo, *item in zip(indices, geometries, *values, strict=True):
             row = loader.dataset.rows[idx]
-            truth = original_targets(row)
+            gt_boxes, gt_labels, gt_mask = original_targets(row)
             result, instances = instance_observations(geo, *item)
-            instance_metrics.add(*truth, instances)
-            metrics.add(*truth, *result)
+            boxes_i, labels_i, scores_i, mask = result
+            scored_instances, scored_labels = instances, labels_i
+            if loader.dataset.m_as_zero:
+                if gt_labels is not None:
+                    gt_labels = _m_as_zero(gt_labels)
+                scored_instances = replace(instances, labels=_m_as_zero(instances.labels))
+                scored_labels = _m_as_zero(labels_i)
+            instance_metrics.add(gt_boxes, gt_labels, gt_mask, scored_instances)
+            metrics.add(gt_boxes, gt_labels, gt_mask, boxes_i, scored_labels, scores_i, mask)
             if reader:
                 reader.add(row["name"], row["truth"], *result)
                 # Store exactly the observations used by the reader for later paired ablations.
-                boxes_i, labels_i, scores_i, mask = result
                 np.savez_compressed(output / (row["name"] + ".npz"), boxes=boxes_i, labels=labels_i,
                                     scores=scores_i, mask=mask, query_ids=instances.query_ids,
                                     instance_boxes=instances.boxes, instance_labels=instances.labels,
                                     instance_scores=instances.scores, instance_masks=instances.masks)
     report = metrics.compute()
     report.update(instance_metrics.compute())
+    if loader.dataset.m_as_zero:
+        report["character_aliases"] = {"M": "0"}
     if reader:
         report["reading"] = reader.compute()
         write_json(output / "readings.json", reader.rows)

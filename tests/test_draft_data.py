@@ -79,6 +79,30 @@ class DraftDataTest(unittest.TestCase):
         self.assertIsNone(original_targets(rows[1])[0])
         self.assertFalse((self.root / "PLC/train").exists())
 
+    def test_reviewed_plc_is_flat_and_keeps_public_and_legacy_glyphs_separate(self):
+        self.migrate()
+        plc = self.root / "PLC"
+        legacy = plc / "test"
+        manifest = scan(self.root, include_tests=True)
+        self.assertFalse(Crops(self.root, manifest, "field").m_as_zero)
+        for path in legacy.iterdir():
+            path.rename(plc / path.name)
+        legacy.rmdir()
+        manifest = scan(self.root, include_tests=True)
+        field = Crops(self.root, manifest, "field")
+        self.assertTrue(field.m_as_zero)
+        self.assertFalse(Crops(self.root, manifest, "test").m_as_zero)
+        self.assertEqual(field.folder, plc)
+        self.assertEqual(len(field), 2)
+        self.assertEqual(field[0][0].shape, (3, *IMAGE_HW))
+
+    def test_reject_ambiguous_plc_directories(self):
+        self.migrate()
+        plc = self.root / "PLC"
+        (plc / "another.png").touch()
+        with self.assertRaisesRegex(ValueError, "both PLC"):
+            load_split(self.root, "field")
+
     def test_training_needs_no_source_or_held_out_files(self):
         self.migrate()
         for path in [self.public, self.hybrid, self.root / "PLC", self.root / "MLT-VDR/test"]:

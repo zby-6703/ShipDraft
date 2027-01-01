@@ -4,10 +4,23 @@ import unittest
 
 import numpy as np
 
+from shipdraft.evaluate import _m_as_zero
 from shipdraft.metrics import Metrics
+from shipdraft.vision import CLASS_NAMES, INSTANCE_NAMES
 
 
 class MetricsTest(unittest.TestCase):
+    def test_plc_scores_m_as_zero_without_changing_reader_inputs(self):
+        labels = np.arange(len(INSTANCE_NAMES))
+        scored = _m_as_zero(labels)
+        self.assertEqual([INSTANCE_NAMES[i] for i in scored],
+                         ["0" if name == "M" else name for name in INSTANCE_NAMES])
+        np.testing.assert_array_equal(labels, np.arange(len(INSTANCE_NAMES)))
+        metrics = Metrics(CLASS_NAMES)
+        box = [[0, 0, 8, 8]]
+        metrics.add(box, [CLASS_NAMES.index("0")], None, box, [scored[CLASS_NAMES.index("M")]], [.9], None)
+        self.assertEqual(metrics.compute()["tp"], 1)
+
     def test_ap_and_thresholded_matches_are_distinct(self):
         metrics = Metrics(["M", "5", "8"])
         a, b = [0, 0, 10, 10], [0, 20, 10, 30]

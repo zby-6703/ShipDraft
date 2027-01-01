@@ -53,8 +53,19 @@ def read_labelme(image: Path):
                 source_split=doc.get("source_split"))
 
 
-def load_split(root, group):
+def split_folder(root, group):
+    """The reviewed PLC pairs live directly in PLC/. Keep legacy PLC/test/ readable."""
     folder = Path(root) / FOLDERS[group]
+    if group == "field" and folder.parent.is_dir():
+        if any(p.suffix.lower() in IMAGE_EXTENSIONS for p in folder.parent.iterdir()):
+            if folder.is_dir() and any(p.suffix.lower() in IMAGE_EXTENSIONS for p in folder.iterdir()):
+                raise ValueError("Found images in both PLC/ and PLC/test/")
+            return folder.parent
+    return folder
+
+
+def load_split(root, group):
+    folder = split_folder(root, group)
     images = sorted(p for p in folder.iterdir() if p.suffix.lower() in IMAGE_EXTENSIONS)
     stems = {p.stem for p in images}
     if not images or len(stems) != len(images) or stems != {p.stem for p in folder.glob("*.json")}:
@@ -151,7 +162,8 @@ def _instance_targets(boxes, labels, polygon, geo):
 
 class Crops(torch.utils.data.Dataset):
     def __init__(self, root, manifest, group):
-        self.folder = Path(root) / FOLDERS[group]
+        self.folder = split_folder(root, group)
+        self.m_as_zero = group == "field" and self.folder == Path(root) / "PLC"
         self.rows = manifest["splits"][group]
         self.train = group == "train"
         if self.train:

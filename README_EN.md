@@ -30,11 +30,15 @@ The default root is `~/data/shipdraft`. Pass the parent of both datasets to `--d
 | `MLT-VDR/train` | 966 | 908 | Visual training |
 | `MLT-VDR/val` | 107 | 102 | Checkpoint selection |
 | `MLT-VDR/test` | 45 | 44 | Public test |
-| `PLC/test` | 731 | 709 | Independent Pinglu Canal test |
+| `PLC` | 889 | 889 | Reviewed Pinglu Canal test |
 
-Keep every public image in its original split, including duplicates. PLC contains locally collected images with `pl_` in the name, excluding entire images containing the glyph `5`. Training and selection use only public visual annotations.
+Keep every public image in its original split, including duplicates. Training and selection use only public visual annotations.
 
-Use the original filename for `imagePath`, set `imageData` to `null`, and store coordinates in original pixels. Use `rectangle` for characters `0 1 2 3 4 6 8 M` and `polygon` for `water`. Training fills each character rectangle independently. The top-level field `"draft depth"` stores a number in metres or `null` for missing ground truth. PLC uses `source_split` to preserve evaluation order. [The one-time converter](shipdraft/convert.py) reads the legacy annotations and depth tables. Routine loading only needs the image and JSON pairs.
+Use the original filename for `imagePath`, set `imageData` to `null`, and store coordinates in original pixels. Use `rectangle` for characters `0 1 2 3 4 6 8 M` and `polygon` for `water`. Training fills each character rectangle independently. The top-level field `"draft depth"` stores a number in metres or `null` for missing ground truth.
+
+The reviewed pairs in `PLC/` label the whole-metre mark `M` as `0`. Box and mask metrics count both as `0` and record the mapping in `character_aliases`. The draft reader and saved NPZ files retain the original predictions. Public data and legacy `PLC/test/` score the two glyphs separately. The legacy layout uses `source_split` to preserve evaluation order. Keep only one PLC layout per data root.
+
+[The one-time converter](shipdraft/convert.py) reads the legacy annotations and depth tables. Routine loading only needs the image and JSON pairs.
 
 ## Run from the repository root
 
